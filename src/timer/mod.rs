@@ -1,5 +1,5 @@
 //! On-screen stopwatch for timing agents (and anything else) on video.
-//! Unlike the notes panel, OBS captures it.
+//! Unlike the teleprompter, OBS captures it.
 //!
 //! ⌃⌥S start/pause · ⌃⌥R reset (twice if over a minute) · ⌃⌥L lap · ⌃⌥T show/hide.
 //! The run (elapsed time, laps, visibility) is saved to timer_state.json on every

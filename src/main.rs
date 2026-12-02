@@ -6,7 +6,7 @@ mod keycast;
 mod magnifier;
 #[cfg(target_os = "macos")]
 mod mackit;
-mod notes;
+mod teleprompter;
 mod timer;
 mod overlay;
 mod tray;
@@ -14,7 +14,7 @@ mod ui;
 #[cfg(target_os = "macos")]
 mod ui_keycast;
 #[cfg(target_os = "macos")]
-mod ui_notes;
+mod ui_teleprompter;
 #[cfg(target_os = "macos")]
 mod ui_timer;
 
@@ -86,7 +86,6 @@ fn main() -> eframe::Result<()> {
 
     let cfg = AppConfig::load();
     keycast::set_style(&cfg.keycast_style);
-    notes::set_config(&cfg.notes);
     let shared_state = Arc::new(Mutex::new(SharedState::new(cfg)));
 
     // Spawn dedicated Low-Level Hook thread (Win32 WH_MOUSE_LL or macOS CGEventTap)
@@ -94,6 +93,9 @@ fn main() -> eframe::Result<()> {
 
     // Spawn high-frequency (~120 FPS / 8ms) Magnification & Spotlight interpolation thread
     spawn_zoom_thread(Arc::clone(&shared_state));
+
+    // Teleprompter: shares the config so panel changes are saved.
+    teleprompter::init(Arc::clone(&shared_state));
 
     // Stopwatch: restore a saved run (and show it if it was on screen).
     timer::init(Arc::clone(&shared_state));

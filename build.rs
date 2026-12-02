@@ -1,4 +1,8 @@
 fn main() {
+    // The teleprompter panel hosts a WKWebView.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-link-lib=framework=WebKit");
+    }
     #[cfg(target_os = "windows")]
     {
         if std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default() == "windows" {

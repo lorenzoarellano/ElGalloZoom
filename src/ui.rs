@@ -140,7 +140,7 @@ enum Tab {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Keycast,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    Notes,
+    Teleprompter,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Timer,
 }
@@ -154,7 +154,7 @@ pub struct EgzApp {
     #[cfg(target_os = "macos")]
     kc_ui: crate::ui_keycast::KeycastUi,
     #[cfg(target_os = "macos")]
-    notes_ui: crate::ui_notes::NotesUi,
+    tp_ui: crate::ui_teleprompter::TeleprompterUi,
     #[cfg(target_os = "macos")]
     timer_ui: crate::ui_timer::TimerUi,
 }
@@ -177,6 +177,7 @@ impl EgzApp {
             egui::TextureOptions::LINEAR,
         ));
 
+        crate::teleprompter::set_egui_ctx(&cc.egui_ctx);
         let tray = build_tray(Arc::clone(&state), cc.egui_ctx.clone());
         if tray.is_none() {
             if let Ok(mut st) = state.lock() {
@@ -193,7 +194,7 @@ impl EgzApp {
             #[cfg(target_os = "macos")]
             kc_ui: Default::default(),
             #[cfg(target_os = "macos")]
-            notes_ui: Default::default(),
+            tp_ui: Default::default(),
             #[cfg(target_os = "macos")]
             timer_ui: Default::default(),
         }
@@ -291,6 +292,11 @@ impl eframe::App for EgzApp {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
 
+        #[cfg(target_os = "macos")]
+        if crate::teleprompter::take_tab_request() {
+            self.tab = Tab::Teleprompter;
+        }
+
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if let Some(tex) = &self.logo_texture {
@@ -320,7 +326,7 @@ impl eframe::App for EgzApp {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut self.tab, Tab::Zoom, "Zoom y Spotlight");
                     ui.selectable_value(&mut self.tab, Tab::Keycast, "Teclas en pantalla");
-                    ui.selectable_value(&mut self.tab, Tab::Notes, "Notas");
+                    ui.selectable_value(&mut self.tab, Tab::Teleprompter, "Teleprompter");
                     ui.selectable_value(&mut self.tab, Tab::Timer, "Cronómetro");
                 });
                 ui.add_space(2.0);
@@ -353,16 +359,16 @@ impl eframe::App for EgzApp {
                 }
 
                 #[cfg(target_os = "macos")]
-                if self.tab == Tab::Notes {
+                if self.tab == Tab::Teleprompter {
                     egui::ScrollArea::vertical()
-                        .id_salt("notes_scroll")
+                        .id_salt("teleprompter_scroll")
                         .max_height((ui.available_height() - 48.0).max(120.0))
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
-                            config_changed |= crate::ui_notes::notes_panel(
+                            config_changed |= crate::ui_teleprompter::teleprompter_panel(
                                 ui,
                                 &mut st.config,
-                                &mut self.notes_ui,
+                                &mut self.tp_ui,
                             );
                         });
                 }

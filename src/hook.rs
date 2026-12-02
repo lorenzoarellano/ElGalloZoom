@@ -230,6 +230,11 @@ mod macos_hook {
     const MACOS_KEYCODE_LEFT: i64 = 123;
     const MACOS_KEYCODE_RIGHT: i64 = 124;
     const MACOS_KEYCODE_N: i64 = 45;
+    const MACOS_KEYCODE_UP: i64 = 126;
+    const MACOS_KEYCODE_DOWN: i64 = 125;
+    const MACOS_KEYCODE_SPACE: i64 = 49;
+    const MACOS_KEYCODE_C: i64 = 8;
+    const MACOS_KEYCODE_H: i64 = 4;
     const MACOS_KEYCODE_S: i64 = 1;
     const MACOS_KEYCODE_T: i64 = 17;
     const MACOS_KEYCODE_R: i64 = 15;
@@ -349,24 +354,33 @@ mod macos_hook {
                 let is_repeat =
                     CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_AUTOREPEAT) != 0;
 
-                // Private notes: ⌃⌥→ next, ⌃⌥← previous, ⌃⌥N show/hide. Swallowed so they
-                // never reach the focused app or the keycast.
+                // Teleprompter: ⌃⌥Space play/pause, ⌃⌥↑/↓ speed, ⌃⌥→/← block, ⌃⌥C copy the
+                // next command, ⌃⌥H cues, ⌃⌥N show/hide. Swallowed so they never reach the
+                // focused app or the keycast.
                 let flags = CGEventGetFlags(event);
                 let ctrl_opt = K_CG_EVENT_FLAG_MASK_CONTROL | K_CG_EVENT_FLAG_MASK_ALTERNATE;
                 if flags & ctrl_opt == ctrl_opt && flags & K_CG_EVENT_FLAG_MASK_COMMAND == 0 {
+                    use crate::teleprompter::Cmd as Tp;
                     let cmd = match keycode {
-                        MACOS_KEYCODE_RIGHT => Some(crate::notes::Cmd::Next),
-                        MACOS_KEYCODE_LEFT => Some(crate::notes::Cmd::Prev),
-                        MACOS_KEYCODE_N => Some(crate::notes::Cmd::Toggle),
+                        MACOS_KEYCODE_SPACE => Some(Tp::PlayPause),
+                        MACOS_KEYCODE_UP => Some(Tp::Faster),
+                        MACOS_KEYCODE_DOWN => Some(Tp::Slower),
+                        MACOS_KEYCODE_RIGHT => Some(Tp::NextBlock),
+                        MACOS_KEYCODE_LEFT => Some(Tp::PrevBlock),
+                        MACOS_KEYCODE_C => Some(Tp::CopyCommand),
+                        MACOS_KEYCODE_H => Some(Tp::ToggleCues),
+                        MACOS_KEYCODE_N => Some(Tp::Toggle),
                         _ => None,
                     };
-                    let notes_on = HOOK_STATE
+                    let tp_on = HOOK_STATE
                         .get()
                         .and_then(|l| l.lock().ok())
-                        .map_or(false, |st| st.config.notes.enabled);
-                    if let (Some(cmd), true) = (cmd, notes_on) {
-                        if type_ == K_CG_EVENT_KEY_DOWN && !is_repeat {
-                            crate::notes::command(cmd);
+                        .map_or(false, |st| st.config.teleprompter.enabled);
+                    if let (Some(cmd), true) = (cmd, tp_on) {
+                        // Speed keys repeat while held; the rest fire once per press.
+                        let repeat_ok = matches!(cmd, Tp::Faster | Tp::Slower);
+                        if type_ == K_CG_EVENT_KEY_DOWN && (!is_repeat || repeat_ok) {
+                            crate::teleprompter::command(cmd);
                         }
                         return null_mut();
                     }

@@ -233,28 +233,210 @@ impl KeycastStyle {
     }
 }
 
-/// Private notes panel (visible to you, excluded from screen recordings).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct NotesConfig {
-    pub enabled: bool,
-    /// Markdown file; empty = notes.md next to config.json.
-    pub file: String,
-    pub font_size: f32, // 12 .. 32
-    pub width: f32,     // 260 .. 720 points
-    pub opacity: f32,   // 0.5 .. 1.0
-    pub show_next: bool,
+/// Reading-line look in the teleprompter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineStyle {
+    /// Translucent band over the current line.
+    Band,
+    Solid,
+    Dotted,
+    Dashed,
+    /// ▶ ◀ at the edges, nothing over the text.
+    Arrows,
+    /// Only the fade.
+    None,
 }
 
-impl Default for NotesConfig {
+impl LineStyle {
+    pub const ALL: [LineStyle; 6] = [
+        LineStyle::Band,
+        LineStyle::Solid,
+        LineStyle::Dotted,
+        LineStyle::Dashed,
+        LineStyle::Arrows,
+        LineStyle::None,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LineStyle::Band => "Banda translúcida",
+            LineStyle::Solid => "Línea continua",
+            LineStyle::Dotted => "Línea punteada",
+            LineStyle::Dashed => "Línea de guiones",
+            LineStyle::Arrows => "Flechas ▶ ◀",
+            LineStyle::None => "Ninguna (solo desvanecido)",
+        }
+    }
+}
+
+/// Which blocks of the script the teleprompter shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TpFilter {
+    All,
+    Cam,
+    Screen,
+    Shorts,
+}
+
+impl TpFilter {
+    pub const ALL: [TpFilter; 4] = [TpFilter::All, TpFilter::Cam, TpFilter::Screen, TpFilter::Shorts];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TpFilter::All => "Todo",
+            TpFilter::Cam => "🎥 Cámara",
+            TpFilter::Screen => "🖥 Pantalla",
+            TpFilter::Shorts => "Shorts",
+        }
+    }
+}
+
+/// Teleprompter colors as "#RRGGBB" (used directly by the panel's CSS).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TpPalette {
+    pub bg: String,
+    pub text: String,
+    pub emphasis: String,
+    pub pause: String,
+    pub cam: String,
+    pub screen: String,
+    pub cue: String,
+    pub code_bg: String,
+    pub code_text: String,
+    pub line: String,
+}
+
+impl Default for TpPalette {
+    fn default() -> Self {
+        Self::lectura()
+    }
+}
+
+impl TpPalette {
+    fn from(c: [&str; 10]) -> Self {
+        let s = |i: usize| c[i].to_string();
+        Self {
+            bg: s(0),
+            text: s(1),
+            emphasis: s(2),
+            pause: s(3),
+            cam: s(4),
+            screen: s(5),
+            cue: s(6),
+            code_bg: s(7),
+            code_text: s(8),
+            line: s(9),
+        }
+    }
+
+    /// Default: warm off-white on very dark grey (no pure white on pure black, which
+    /// causes halation), one accent per meaning, each also marked by a shape or icon.
+    pub fn lectura() -> Self {
+        Self::from([
+            "#141414", "#EDE6D6", "#FFD866", "#F5A623", "#7BD88F", "#7AB8FF", "#FF7A6B", "#0B0B0B",
+            "#B9F6CA", "#17BEBB",
+        ])
+    }
+
+    pub fn clasico() -> Self {
+        Self::from([
+            "#000000", "#FFFFFF", "#FFE45C", "#FFB300", "#66BB6A", "#64B5F6", "#EF5350", "#111111",
+            "#E0E0E0", "#FFFFFF",
+        ])
+    }
+
+    pub fn alto_contraste() -> Self {
+        Self::from([
+            "#000000", "#FFFFFF", "#FFFF00", "#FF9F00", "#00FF7F", "#00D0FF", "#FF4D4D", "#000000",
+            "#00FF7F", "#FFFF00",
+        ])
+    }
+
+    pub fn presets() -> [(&'static str, TpPalette); 3] {
+        [
+            ("Lectura", Self::lectura()),
+            ("Clásico blanco/negro", Self::clasico()),
+            ("Alto contraste", Self::alto_contraste()),
+        ]
+    }
+}
+
+/// Private teleprompter (visible to you, excluded from screen recordings).
+/// Replaces the old step notes: the `notes` key of older configs is read into it, keeping
+/// enabled / file / opacity; sizes start from teleprompter defaults (different scale).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TeleprompterConfig {
+    pub enabled: bool,
+    /// Markdown script; empty = the default file next to config.json.
+    pub file: String,
+    /// Most recent first.
+    pub recent: Vec<String>,
+
+    /// Auto-scroll speed in spoken words per minute.
+    pub wpm: f32, // 60 .. 300
+    /// 3-2-1 before scrolling starts.
+    pub countdown: bool,
+
+    pub font_px: f32, // 18 .. 110
+    /// Empty = Atkinson Hyperlegible (bundled).
+    pub font_family: String,
+    pub line_height: f32, // 1.0 .. 2.4
+    /// Maximum line length in characters.
+    pub text_chars: f32, // 20 .. 80
+    pub center_text: bool,
+
+    pub line_style: LineStyle,
+    /// Reading line height as a fraction of the panel (0.15 .. 0.7).
+    pub line_pos: f32,
+    pub line_thickness: f32, // 1 .. 10 px
+    /// Opacity of the text away from the reading line (1.0 = no fade).
+    pub dim: f32, // 0.15 .. 1.0
+
+    pub colors: TpPalette,
+
+    /// OBS / camera cues and checklists (⌃⌥H).
+    pub show_cues: bool,
+    pub show_progress: bool,
+    pub show_block_time: bool,
+    pub show_remaining: bool,
+    pub filter: TpFilter,
+
+    /// Background opacity of the panel.
+    pub opacity: f32, // 0.3 .. 1.0
+    pub panel_w: f32,
+    pub panel_h: f32,
+}
+
+impl Default for TeleprompterConfig {
     fn default() -> Self {
         Self {
             enabled: true,
             file: String::new(),
-            font_size: 16.0,
-            width: 380.0,
+            recent: Vec::new(),
+            wpm: 150.0,
+            countdown: true,
+            font_px: 34.0,
+            font_family: String::new(),
+            line_height: 1.45,
+            text_chars: 40.0,
+            center_text: false,
+            line_style: LineStyle::Band,
+            line_pos: 0.33,
+            line_thickness: 3.0,
+            dim: 0.35,
+            colors: TpPalette::default(),
+            show_cues: true,
+            show_progress: true,
+            show_block_time: true,
+            show_remaining: true,
+            filter: TpFilter::All,
             opacity: 0.92,
-            show_next: true,
+            panel_w: 680.0,
+            panel_h: 380.0,
         }
     }
 }
@@ -281,7 +463,7 @@ impl TimerFormat {
     }
 }
 
-/// On-screen stopwatch (captured by OBS, unlike the notes).
+/// On-screen stopwatch (captured by OBS, unlike the teleprompter).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TimerConfig {
@@ -350,7 +532,8 @@ pub struct AppConfig {
     pub keycast_enabled: bool,
     pub keycast_mode: KeycastMode,
     pub keycast_style: KeycastStyle,
-    pub notes: NotesConfig,
+    #[serde(alias = "notes")]
+    pub teleprompter: TeleprompterConfig,
     pub timer: TimerConfig,
 }
 
@@ -367,7 +550,7 @@ impl Default for AppConfig {
             keycast_enabled: true,
             keycast_mode: KeycastMode::Shortcuts,
             keycast_style: KeycastStyle::default(),
-            notes: NotesConfig::default(),
+            teleprompter: TeleprompterConfig::default(),
             timer: TimerConfig::default(),
         }
     }
@@ -426,5 +609,50 @@ impl SharedState {
             show_settings: false,
             should_quit: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_notes_settings_migrate_to_teleprompter() {
+        let old = r#"{
+            "zoom_step": 0.5,
+            "notes": {
+                "enabled": false,
+                "file": "~/videos/ep12.md",
+                "font_size": 16.0,
+                "width": 380.0,
+                "opacity": 0.7,
+                "show_next": true
+            }
+        }"#;
+        let cfg: AppConfig = serde_json::from_str(old).expect("old config still loads");
+        let tp = &cfg.teleprompter;
+        assert!(!tp.enabled);
+        assert_eq!(tp.file, "~/videos/ep12.md");
+        assert_eq!(tp.opacity, 0.7);
+        // The other zoom settings survive too.
+        assert_eq!(cfg.zoom_step, 0.5);
+        // Note sizes used another scale: teleprompter defaults apply.
+        let d = TeleprompterConfig::default();
+        assert_eq!(tp.font_px, d.font_px);
+        assert_eq!(tp.panel_w, d.panel_w);
+        assert_eq!(tp.colors, TpPalette::lectura());
+    }
+
+    #[test]
+    fn new_config_round_trips() {
+        let mut cfg = AppConfig::default();
+        cfg.teleprompter.line_style = LineStyle::Arrows;
+        cfg.teleprompter.filter = TpFilter::Shorts;
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(json.contains("\"teleprompter\""));
+        assert!(json.contains("\"arrows\""));
+        let back: AppConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.teleprompter.line_style, LineStyle::Arrows);
+        assert_eq!(back.teleprompter.filter, TpFilter::Shorts);
     }
 }
