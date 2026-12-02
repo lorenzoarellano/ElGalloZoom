@@ -10,9 +10,10 @@
 use super::script::{self, Script};
 use super::{
     current_config, is_script_file, open_file, open_settings, publish_status, resolve_path, update_config,
-    Cmd, FileState, SavedState, WPM_RANGE, WPM_STEP,
+    set_voice_note, Cmd, FileState, SavedState, WPM_RANGE, WPM_STEP,
 };
-use crate::config::{TeleprompterConfig, TpFilter};
+use super::voice::{self, VoiceEvent};
+use crate::config::{ScrollMode, TeleprompterConfig, TpFilter};
 use objc::declare::ClassDecl;
 use objc::runtime::{Class, Object, Protocol, Sel, BOOL, NO, YES};
 use objc::{msg_send, sel, sel_impl};
@@ -124,6 +125,11 @@ struct State {
     hover: bool,
     drag: Option<Drag>,
     ticks: u32,
+    /// Script word at the reading line (reported by the page).
+    last_word: usize,
+    /// (mic, language) the voice is running with.
+    voice_key: (String, String),
+    last_mouse: (i32, i32),
 }
 
 thread_local! {
@@ -141,6 +147,9 @@ thread_local! {
         hover: false,
         drag: None,
         ticks: 0,
+        last_word: 0,
+        voice_key: (String::new(), String::new()),
+        last_mouse: (i32::MIN, i32::MIN),
     });
 }
 
@@ -191,6 +200,7 @@ impl State {
                     self.send_config(&cfg);
                     self.apply_size(&cfg);
                 }
+                self.sync_voice_settings(&cfg);
             }
             Cmd::Toggle if visible => self.hide(),
             Cmd::Toggle => self.show(&cfg),
@@ -209,6 +219,7 @@ impl State {
                     self.show(&cfg);
                 }
                 match other {
+                    Cmd::PlayPause if cfg.scroll_mode == ScrollMode::Voice => self.toggle_voice(&cfg),
                     Cmd::PlayPause => self.js("egz.cmd('play')"),
                     Cmd::NextBlock => self.js("egz.cmd('next')"),
                     Cmd::PrevBlock => self.js("egz.cmd('prev')"),
@@ -239,6 +250,7 @@ impl State {
                 return;
             }
         }
+        let _ = voice::take_events(); // stale ones from the last time it was open
         self.sync_script(cfg);
         self.send_config(cfg);
         let (w, h) = (cfg.panel_w as f64, cfg.panel_h as f64);
@@ -251,7 +263,62 @@ impl State {
         publish_status(|s| s.visible = true);
     }
 
+    /// Voice mode: play starts / stops listening.
+    fn toggle_voice(&mut self, cfg: &TeleprompterConfig) {
+        if voice::is_listening() {
+            voice::stop();
+        } else {
+            self.js("egz.cmd('pause')");
+            voice::set_pos(self.last_word);
+            self.voice_key = (cfg.mic.clone(), cfg.voice_locale.clone());
+            voice::start(&cfg.mic, &cfg.voice_locale);
+        }
+    }
+
+    /// Settings changed while listening: leave voice mode, or switch microphone / language.
+    fn sync_voice_settings(&mut self, cfg: &TeleprompterConfig) {
+        if !voice::is_listening() {
+            return;
+        }
+        if cfg.scroll_mode != ScrollMode::Voice {
+            voice::stop();
+            return;
+        }
+        let key = (cfg.mic.clone(), cfg.voice_locale.clone());
+        if key != self.voice_key {
+            self.voice_key = key;
+            voice::restart_if_listening(&cfg.mic, &cfg.voice_locale);
+        }
+    }
+
+    fn on_voice(&mut self, e: VoiceEvent) {
+        match e {
+            VoiceEvent::Word(w) => {
+                self.last_word = w;
+                self.js(&format!("egz.voice({w})"));
+            }
+            VoiceEvent::Listening { on, mic, on_device } => {
+                self.js(&format!("egz.listening({on},{})", js_str(&mic)));
+                let note = if !on {
+                    "Micrófono apagado".to_string()
+                } else if on_device {
+                    format!("Escuchando: {mic}")
+                } else {
+                    format!("Escuchando: {mic} (este idioma usa reconocimiento en línea)")
+                };
+                self.js(&format!("egz.toast({})", js_str(&note)));
+                set_voice_note(&note);
+                publish_status(|s| s.listening = on);
+            }
+            VoiceEvent::Note(msg) => {
+                self.js(&format!("egz.toast({})", js_str(&msg)));
+                set_voice_note(&msg);
+            }
+        }
+    }
+
     fn hide(&mut self) {
+        voice::stop();
         self.js("egz.cmd('pause')");
         self.remember_frame();
         self.save_now();
@@ -281,6 +348,7 @@ impl State {
         let mut parsed: Script = std::fs::read_to_string(&path).map(|t| script::parse(&t)).unwrap_or_default();
         let fs = self.file_state().cloned().unwrap_or_default();
         parsed.apply_checks(&fs.checks);
+        voice::set_script(parsed.spoken_tokens(), parsed.hint_words(100));
         let restore = if same_file {
             "{\"keep\":true}".to_string()
         } else {
@@ -335,7 +403,21 @@ impl State {
                 }
                 self.save_now();
             }
+            "word" => {
+                // Scrolled by hand while listening: follow from there.
+                self.last_word = msg["w"].as_u64().unwrap_or(0) as usize;
+                voice::set_pos(self.last_word);
+            }
+            "listen" => {
+                let cfg = current_config();
+                self.toggle_voice(&cfg);
+            }
             "pos" => {
+                if let Some(w) = msg["w"].as_u64() {
+                    if !voice::is_listening() {
+                        self.last_word = w as usize;
+                    }
+                }
                 let anchor = msg["anchor"].as_u64().unwrap_or(0) as usize;
                 let frac = msg["frac"].as_f64().unwrap_or(0.0);
                 if let Some(fs) = self.file_state() {
@@ -359,6 +441,7 @@ impl State {
                 let cfg = current_config();
                 self.send_config(&cfg);
                 self.apply_size(&cfg);
+                self.sync_voice_settings(&cfg);
             }
             // Pressed a slider or a dropdown: that press must not move the panel.
             "nodrag" => {
@@ -423,6 +506,28 @@ impl State {
             if inside != self.hover {
                 self.hover = inside;
                 self.js(if inside { "egz.hover(true)" } else { "egz.hover(false)" });
+            }
+            // The page never gets mouse-move events (the panel is never key): send the
+            // pointer so it can show hover states and tooltips.
+            if inside && self.drag.map_or(true, |d| !d.active) {
+                let p = ((mouse.x - frame.origin.x) as i32, (frame.top() - mouse.y) as i32);
+                if p != self.last_mouse {
+                    self.last_mouse = p;
+                    self.js(&format!("egz.mouse({},{})", p.0, p.1));
+                }
+            } else {
+                self.last_mouse = (i32::MIN, i32::MIN);
+            }
+        }
+
+        for e in voice::take_events() {
+            self.on_voice(e);
+        }
+        if voice::is_listening() {
+            let cfg = current_config();
+            voice::tick(&cfg.mic, &cfg.voice_locale);
+            if self.ticks % 6 == 0 {
+                self.js(&format!("egz.level({:.2})", voice::level()));
             }
         }
 
@@ -615,6 +720,10 @@ fn apply_setting(key: &str, v: &serde_json::Value) {
             if let Some(x) = v.as_f64() {
                 update_config(|c| c.opacity = (x as f32).clamp(0.3, 1.0));
             }
+        }
+        "scroll_mode" => {
+            let m = if v.as_str() == Some("voice") { ScrollMode::Voice } else { ScrollMode::Speed };
+            update_config(|c| c.scroll_mode = m);
         }
         "show_cues" => {
             if let Some(b) = v.as_bool() {

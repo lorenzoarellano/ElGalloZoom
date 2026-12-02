@@ -65,6 +65,10 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>El teleprompter escucha tu voz para avanzar el texto mientras hablas.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>El teleprompter reconoce lo que dices (en tu Mac, sin internet) para seguir tu lectura.</string>
 </dict>
 </plist>
 EOF

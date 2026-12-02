@@ -43,6 +43,8 @@ pub struct Line {
     pub words: u32,
     /// Seconds of inline `//` pauses.
     pub pause: f32,
+    /// Index of this line's first spoken word in the whole script (for voice follow).
+    pub w0: u32,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -114,6 +116,85 @@ impl Script {
     /// Estimated reading time of the whole script at `wpm`.
     pub fn estimate_secs(&self, wpm: f32) -> f32 {
         self.blocks.iter().map(|b| b.estimate_secs(wpm)).sum()
+    }
+
+    /// Spoken lines in reading order.
+    fn lines_mut(&mut self) -> impl Iterator<Item = &mut Line> {
+        self.blocks.iter_mut().flat_map(|b| {
+            b.items.iter_mut().flat_map(|it| -> Box<dyn Iterator<Item = &mut Line>> {
+                match it {
+                    Item::P { lines } => Box::new(lines.iter_mut()),
+                    Item::Bullet { line } => Box::new(std::iter::once(line)),
+                    _ => Box::new(std::iter::empty()),
+                }
+            })
+        })
+    }
+
+    fn number_words(&mut self) {
+        let mut n = 0;
+        for line in self.lines_mut() {
+            line.w0 = n;
+            n += line.words;
+        }
+    }
+
+    /// The spoken words, normalized, one per counted word (index = `Line::w0` + offset).
+    pub fn spoken_tokens(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for b in &self.blocks {
+            for it in &b.items {
+                let lines: Vec<&Line> = match it {
+                    Item::P { lines } => lines.iter().collect(),
+                    Item::Bullet { line } => vec![line],
+                    _ => Vec::new(),
+                };
+                for l in lines {
+                    for s in &l.spans {
+                        match s {
+                            Inline::Text { v } | Inline::Em { v } => out.extend(
+                                v.split_whitespace()
+                                    .filter(|w| w.chars().any(|c| c.is_alphanumeric()))
+                                    .map(super::follow::normalize),
+                            ),
+                            Inline::Code { v } => out.push(super::follow::normalize(v)),
+                            Inline::Pause => {}
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Distinctive words (names, long words) that help the speech recognizer.
+    pub fn hint_words(&self, max: usize) -> Vec<String> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut out = Vec::new();
+        for b in &self.blocks {
+            for it in &b.items {
+                let lines: Vec<&Line> = match it {
+                    Item::P { lines } => lines.iter().collect(),
+                    Item::Bullet { line } => vec![line],
+                    _ => Vec::new(),
+                };
+                for s in lines.iter().flat_map(|l| &l.spans) {
+                    let (Inline::Text { v } | Inline::Em { v }) = s else { continue };
+                    for raw in v.split_whitespace() {
+                        let w = raw.trim_matches(|c: char| !c.is_alphanumeric());
+                        let n = w.chars().count();
+                        let name = n >= 3 && w.chars().next().map_or(false, char::is_uppercase);
+                        if (n >= 7 || name) && seen.insert(w.to_lowercase()) {
+                            out.push(w.to_string());
+                            if out.len() >= max {
+                                return out;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Sets checklist items from saved state (key → checked).
@@ -210,7 +291,9 @@ pub fn parse(text: &str) -> Script {
     flush_cue(&mut cur, &mut cue);
     flush_para(&mut cur, &mut para);
     push_block(&mut blocks, cur);
-    Script { blocks }
+    let mut script = Script { blocks };
+    script.number_words();
+    script
 }
 
 fn heading(t: &str) -> Option<&str> {
@@ -365,7 +448,7 @@ fn make_line(text: &str) -> Line {
             Inline::Pause => 0,
         })
         .sum();
-    Line { spans, words, pause: pauses as f32 * DEFAULT_PAUSE_SECS }
+    Line { spans, words, pause: pauses as f32 * DEFAULT_PAUSE_SECS, w0: 0 }
 }
 
 fn count_words(s: &str) -> u32 {
@@ -543,6 +626,25 @@ mod tests {
         assert_eq!(s.total_words(), 6);
         assert_eq!(s.blocks[0].spoken(), (6, 3.0));
         assert!((s.estimate_secs(60.0) - 9.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn word_numbering_matches_tokens() {
+        let s = parse("## A\nUno dos.\n> [OBS] no\n- tres `cargo run`\n## B\n¿Cuatro, cinco?\n");
+        let tokens = s.spoken_tokens();
+        assert_eq!(tokens, vec!["uno", "dos", "tres", "cargo run", "cuatro", "cinco"]);
+        assert_eq!(tokens.len() as u32, s.total_words());
+        let Item::Bullet { line } = &s.blocks[0].items[2] else { panic!() };
+        assert_eq!(line.w0, 2);
+        let Item::P { lines } = &s.blocks[1].items[0] else { panic!() };
+        assert_eq!(lines[0].w0, 4);
+    }
+
+    #[test]
+    fn hint_words_pick_names_and_long_words() {
+        let s = parse("## A\nHoy probamos Codex contra Gentle Shell.\nUn agente rapidísimo y otro no.\n");
+        assert_eq!(s.hint_words(10), vec!["Hoy", "probamos", "Codex", "Gentle", "Shell", "rapidísimo"]);
+        assert_eq!(s.hint_words(2).len(), 2);
     }
 
     #[test]

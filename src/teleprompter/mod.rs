@@ -12,7 +12,10 @@
 
 #[cfg(target_os = "macos")]
 mod mac;
+pub mod follow;
 pub mod script;
+#[cfg(target_os = "macos")]
+mod voice;
 
 use crate::config::{AppConfig, SharedState, TeleprompterConfig};
 use serde::{Deserialize, Serialize};
@@ -57,13 +60,17 @@ static CONFIG: Mutex<Option<TeleprompterConfig>> = Mutex::new(None);
 static SHARED: OnceLock<Arc<Mutex<SharedState>>> = OnceLock::new();
 static EGUI_CTX: OnceLock<eframe::egui::Context> = OnceLock::new();
 static OPEN_TAB: AtomicBool = AtomicBool::new(false);
-static STATUS: Mutex<Status> = Mutex::new(Status { visible: false, playing: false, block: 0, blocks: 0 });
+static STATUS: Mutex<Status> =
+    Mutex::new(Status { visible: false, playing: false, listening: false, block: 0, blocks: 0 });
+static VOICE_NOTE: Mutex<String> = Mutex::new(String::new());
 
 /// What the settings UI shows about the panel.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Status {
     pub visible: bool,
     pub playing: bool,
+    /// Voice mode: the microphone is on.
+    pub listening: bool,
     pub block: usize,
     pub blocks: usize,
 }
@@ -122,6 +129,41 @@ pub(crate) fn publish_status(f: impl FnOnce(&mut Status)) {
     if let Some(ctx) = EGUI_CTX.get() {
         ctx.request_repaint();
     }
+}
+
+/// Last voice message ("Escuchando: …", missing permission…), for the settings UI.
+pub fn voice_note() -> String {
+    VOICE_NOTE.lock().map(|n| n.clone()).unwrap_or_default()
+}
+
+pub(crate) fn set_voice_note(note: &str) {
+    if let Ok(mut n) = VOICE_NOTE.lock() {
+        *n = note.to_string();
+    }
+    if let Some(ctx) = EGUI_CTX.get() {
+        ctx.request_repaint();
+    }
+}
+
+/// A microphone for the settings list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MicInfo {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
+#[cfg(target_os = "macos")]
+pub fn list_mics() -> Vec<MicInfo> {
+    voice::list_mics()
+        .into_iter()
+        .map(|m| MicInfo { id: m.id, name: m.name, is_default: m.is_default })
+        .collect()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn list_mics() -> Vec<MicInfo> {
+    Vec::new()
 }
 
 /// True once after the panel asked to open the Teleprompter settings tab.

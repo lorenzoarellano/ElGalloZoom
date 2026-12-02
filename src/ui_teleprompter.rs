@@ -1,8 +1,8 @@
 //! "Teleprompter" settings tab: script file, rules for your AI, reading, reading line,
 //! colors, helpers and panel. Every change applies live to the panel.
 
-use crate::config::{AppConfig, LineStyle, TeleprompterConfig, TpFilter, TpPalette};
-use crate::teleprompter::{self, script, Cmd, WPM_RANGE};
+use crate::config::{AppConfig, LineStyle, ScrollMode, TeleprompterConfig, TpFilter, TpPalette, VOICE_LOCALES};
+use crate::teleprompter::{self, script, Cmd, MicInfo, WPM_RANGE};
 use eframe::egui::{self, Color32};
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
@@ -24,6 +24,9 @@ pub struct TeleprompterUi {
     fonts: Option<Vec<String>>,
     show_rules: bool,
     copied_at: Option<Instant>,
+    /// Connected microphones, refreshed every couple of seconds (plug in / unplug).
+    mics: Vec<MicInfo>,
+    mics_at: Option<Instant>,
 }
 
 impl TeleprompterUi {
@@ -92,7 +95,12 @@ pub fn teleprompter_panel(ui: &mut egui::Ui, cfg: &mut AppConfig, tui: &mut Tele
             if ui.button("⏮").on_hover_text("Bloque anterior (⌃⌥←)").clicked() {
                 teleprompter::command(Cmd::PrevBlock);
             }
-            let play = if st.playing { "⏸ Pausa" } else { "▶ Play" };
+            let play = match (st.playing, t.scroll_mode) {
+                (true, ScrollMode::Voice) => "⏸ Apagar micrófono",
+                (false, ScrollMode::Voice) => "🎙 Escuchar",
+                (true, _) => "⏸ Pausa",
+                (false, _) => "▶ Play",
+            };
             if ui.button(play).on_hover_text("⌃⌥Espacio").clicked() {
                 teleprompter::command(Cmd::PlayPause);
             }
@@ -210,6 +218,82 @@ pub fn teleprompter_panel(ui: &mut egui::Ui, cfg: &mut AppConfig, tui: &mut Tele
             });
         if let Some(err) = &tui.error {
             ui.colored_label(Color32::from_rgb(214, 34, 70), err);
+        }
+
+        // ---------------------------------------------------------- advance mode
+        section(ui, "Modo de avance");
+        ui.horizontal(|ui| {
+            changed |= ui
+                .radio_value(&mut t.scroll_mode, ScrollMode::Speed, "⏩ Velocidad fija")
+                .on_hover_text("Avanza solo a las palabras por minuto que elijas.")
+                .changed();
+            changed |= ui
+                .radio_value(&mut t.scroll_mode, ScrollMode::Voice, "🎙 Sigue mi voz")
+                .on_hover_text("Escucha lo que dices y avanza contigo; se detiene cuando te callas.")
+                .changed();
+        });
+        if t.scroll_mode == ScrollMode::Voice {
+            if tui.mics_at.map_or(true, |at| at.elapsed().as_secs() >= 2) {
+                tui.mics = teleprompter::list_mics();
+                tui.mics_at = Some(Instant::now());
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
+            }
+            egui::Grid::new("tp_voice").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                ui.label("Micrófono:");
+                let default_name = tui
+                    .mics
+                    .iter()
+                    .find(|m| m.is_default)
+                    .map_or("ninguno".to_string(), |m| m.name.clone());
+                let selected = if t.mic.is_empty() {
+                    format!("Predeterminado del sistema ({default_name})")
+                } else {
+                    match tui.mics.iter().find(|m| m.id == t.mic) {
+                        Some(m) => m.name.clone(),
+                        None => "⚠ desconectado (usaré el predeterminado)".to_string(),
+                    }
+                };
+                egui::ComboBox::from_id_salt("tp_mic").selected_text(selected).width(260.0).show_ui(ui, |ui| {
+                    changed |= ui
+                        .selectable_value(&mut t.mic, String::new(), format!("Predeterminado del sistema ({default_name})"))
+                        .changed();
+                    for m in &tui.mics {
+                        let label = if m.is_default { format!("{} ★", m.name) } else { m.name.clone() };
+                        changed |= ui.selectable_value(&mut t.mic, m.id.clone(), label).changed();
+                    }
+                });
+                ui.end_row();
+
+                ui.label("Idioma:");
+                let current = VOICE_LOCALES
+                    .iter()
+                    .find(|(id, _)| *id == t.voice_locale)
+                    .map_or(t.voice_locale.clone(), |(_, name)| name.to_string());
+                egui::ComboBox::from_id_salt("tp_locale").selected_text(current).width(260.0).show_ui(ui, |ui| {
+                    for (id, name) in VOICE_LOCALES {
+                        changed |= ui.selectable_value(&mut t.voice_locale, id.to_string(), name).changed();
+                    }
+                });
+                ui.end_row();
+            });
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} micrófono(s) detectado(s): integrados, USB, Bluetooth, iPhone y virtuales. La lista se actualiza sola al conectar o desconectar.",
+                    tui.mics.len()
+                ))
+                .small()
+                .color(MUTED),
+            );
+            let note = teleprompter::voice_note();
+            if !note.is_empty() {
+                let color = if teleprompter::status().listening { TEAL } else { Color32::from_rgb(245, 166, 35) };
+                ui.label(egui::RichText::new(format!("🎙 {note}")).small().color(color));
+            }
+            ui.label(
+                egui::RichText::new("Pulsa ▶ (o ⌃⌥Espacio) para encender el micrófono. La primera vez macOS te pedirá permiso de Micrófono y de Reconocimiento de voz. El reconocimiento se hace en tu Mac, sin internet.")
+                    .small()
+                    .color(MUTED),
+            );
         }
 
         // ---------------------------------------------------------- reading

@@ -59,7 +59,7 @@ code { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: .82em;
 .code.flash { outline: 2px solid var(--codetx); }
 button.copy { position: absolute; top: .45em; right: .45em; font: 600 12px var(--ui); color: var(--codetx);
   background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 7px; padding: 5px 10px; cursor: pointer; }
-button.copy:hover { background: rgba(255,255,255,.16); }
+button.copy:hover, button.copy.hov { background: rgba(255,255,255,.16); }
 button.copy.done { color: #0b0b0b; background: var(--codetx); }
 .chk { display: flex; gap: .6em; align-items: flex-start; font-family: var(--ui); font-size: max(13px, calc(var(--size) * .5));
   line-height: 1.4; margin: .2em 0 .45em; cursor: pointer; text-align: left; }
@@ -90,7 +90,8 @@ body.nocues .aid { display: none !important; }
 #card.hover #toolbar { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
 #toolbar button, #toolbar select { font: 600 12px var(--ui); color: #e8e8e8; background: rgba(255,255,255,.07);
   border: 1px solid rgba(255,255,255,.10); border-radius: 8px; height: 28px; min-width: 28px; padding: 0 7px; cursor: pointer; }
-#toolbar button:hover { background: rgba(255,255,255,.16); }
+#toolbar button:hover, #toolbar button.hov, #toolbar select.hov { background: rgba(255,255,255,.16); }
+#toolbar button.on.hov { background: var(--line); filter: brightness(1.15); }
 #toolbar button.on { color: #0b0b0b; background: var(--line); }
 #toolbar .sep { width: 1px; height: 18px; background: rgba(255,255,255,.14); margin: 0 2px; }
 #toolbar .val { min-width: 62px; text-align: center; font-variant-numeric: tabular-nums; cursor: grab; }
@@ -100,8 +101,8 @@ body.nocues .aid { display: none !important; }
 /* Bottom helpers */
 #status { position: absolute; left: 10px; right: 10px; bottom: 9px; z-index: 4; display: flex; gap: 6px; justify-content: space-between;
   font: 600 12px var(--ui); color: rgba(255,255,255,.75); font-variant-numeric: tabular-nums; pointer-events: auto; cursor: grab; }
-#status span { background: rgba(10,10,10,.75); border: 1px solid rgba(255,255,255,.10); border-radius: 8px; padding: 3px 8px; }
-#status span:empty { display: none; }
+#status > span { background: rgba(10,10,10,.75); border: 1px solid rgba(255,255,255,.10); border-radius: 8px; padding: 3px 8px; }
+#status > span:empty { display: none; }
 #status .over { color: #0b0b0b; background: var(--pause); border-color: var(--pause); }
 #progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; z-index: 4; background: rgba(255,255,255,.08); }
 #progress i { display: block; height: 100%; width: 0; background: var(--line); }
@@ -120,6 +121,16 @@ body.noprog #progress { display: none; }
 #toast { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); z-index: 7; font: 600 13px var(--ui); color: #0b0b0b;
   background: var(--codetx); border-radius: 9px; padding: 7px 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 #toast.show { opacity: 1; }
+#tip { position: absolute; z-index: 9; max-width: 260px; padding: 7px 10px; border-radius: 8px; pointer-events: none;
+  background: #f4f1ea; color: #111; font: 600 12px/1.35 var(--ui); box-shadow: 0 6px 18px rgba(0,0,0,.45);
+  opacity: 0; transition: opacity .12s; white-space: normal; }
+#tip.show { opacity: 1; }
+#tip kbd { font: 700 11px ui-monospace, Menlo, monospace; background: rgba(0,0,0,.09); border-radius: 4px; padding: 0 4px; }
+#mic { display: none; align-items: center; gap: 6px; }
+body.listening #mic { display: inline-flex; }
+#mic .meter { width: 46px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.15); overflow: hidden; }
+#mic .meter i { display: block; height: 100%; width: 0; background: var(--cam); transition: width .1s; }
+body.listening #paused { display: none; }
 #grip { position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; z-index: 6; cursor: nwse-resize;
   background: linear-gradient(135deg, transparent 55%, rgba(255,255,255,.35) 55%, rgba(255,255,255,.35) 62%, transparent 62%, transparent 72%, rgba(255,255,255,.35) 72%, rgba(255,255,255,.35) 79%, transparent 79%); opacity: 0; transition: opacity .18s; }
 #card.hover #grip { opacity: 1; }
@@ -131,31 +142,33 @@ body.noprog #progress { display: none; }
   <div id="line"><span class="ar l">▶</span><span class="ar r">◀</span></div>
   <div id="paused"></div>
   <div id="toolbar">
-    <button data-a="play" id="bPlay" title="Play / pausa (⌃⌥Espacio)">▶</button>
+    <button data-a="play" id="bPlay" data-tip="Empezar / pausar el desplazamiento <kbd>⌃⌥Espacio</kbd>. En modo voz: encender / apagar el micrófono.">▶</button>
+    <button data-a="mode" id="bMode" data-tip="Modo voz: el texto avanza solo cuando hablas y se detiene cuando te callas. Apagado: avanza a velocidad fija.">🎙</button>
     <span class="sep"></span>
-    <button data-a="slower" title="Más lento (⌃⌥↓)">−</button>
-    <span class="val" id="vWpm">150 ppm</span>
-    <button data-a="faster" title="Más rápido (⌃⌥↑)">+</button>
+    <button data-a="slower" data-tip="Más lento: −10 palabras por minuto <kbd>⌃⌥↓</kbd>">−</button>
+    <span class="val" id="vWpm" data-tip="Velocidad en palabras por minuto (ppm). Hablando natural en español: 140–160.">150 ppm</span>
+    <button data-a="faster" data-tip="Más rápido: +10 palabras por minuto <kbd>⌃⌥↑</kbd>">+</button>
     <span class="sep"></span>
-    <button data-a="smaller" title="Letra más chica">A−</button>
-    <button data-a="bigger" title="Letra más grande">A+</button>
+    <button data-a="smaller" data-tip="Letra más chica">A−</button>
+    <button data-a="bigger" data-tip="Letra más grande">A+</button>
     <span class="sep"></span>
-    <input type="range" id="rOpacity" min="30" max="100" title="Transparencia del fondo">
-    <select id="sFilter" title="Filtro de bloques">
+    <input type="range" id="rOpacity" min="30" max="100" data-tip="Transparencia del fondo del panel (el texto no cambia)">
+    <select id="sFilter" data-tip="Mostrar solo: todo, bloques a cámara 🎥, de pantalla 🖥 o los marcados como Short">
       <option value="all">Todo</option><option value="cam">🎥 Cámara</option>
       <option value="screen">🖥 Pantalla</option><option value="shorts">Shorts</option>
     </select>
-    <button data-a="cues" id="bCues" title="Mostrar / ocultar indicaciones (⌃⌥H)">👁</button>
-    <button data-a="open" title="Abrir guion…">📂</button>
-    <button data-a="settings" title="Configuración">⚙</button>
-    <button data-a="hide" title="Ocultar (⌃⌥N)">✕</button>
+    <button data-a="cues" id="bCues" data-tip="Mostrar / ocultar las indicaciones de OBS y las listas de verificación <kbd>⌃⌥H</kbd>">👁</button>
+    <button data-a="open" data-tip="Abrir otro guion (.md). También puedes arrastrar el archivo sobre el panel.">📂</button>
+    <button data-a="settings" data-tip="Abrir la configuración del teleprompter: colores, fuente, línea de lectura, micrófono…">⚙</button>
+    <button data-a="hide" data-tip="Ocultar el teleprompter. Vuelve con <kbd>⌃⌥N</kbd>">✕</button>
   </div>
-  <div id="status"><span id="sBlock"></span><span id="sRemain"></span></div>
+  <div id="status"><span id="sBlock" data-tip="Tiempo que llevas en este bloque / duración planeada. Se pinta en ámbar si te pasas."></span><span id="mic" data-tip="Micrófono encendido: el texto sigue tu voz. Pulsa ▶ o <kbd>⌃⌥Espacio</kbd> para apagarlo."><span>🎙</span><span id="micName"></span><span class="meter"><i></i></span></span><span id="sRemain" data-tip="Tiempo estimado para terminar el guion a tu velocidad"></span></div>
   <div id="progress"><i></i></div>
   <div id="countdown"></div>
   <div id="empty"><div>No hay guion cargado.<br>Abre un archivo <b>.md</b> o arrástralo aquí.</div><button data-a="open">Abrir guion…</button></div>
   <div id="toast"></div>
-  <div id="grip"></div>
+  <div id="grip" data-tip="Arrastra la esquina para cambiar el tamaño. Arrastra en cualquier otra parte para mover el panel."></div>
+  <div id="tip"></div>
 </div>
 <script>
 'use strict';
@@ -172,6 +185,7 @@ let cfg = null, script = { blocks: [] };
 let flow = [];            // elements the reading line passes over, in order
 let tops = [], spans = [], blockOf = [];
 let pos = 0, playing = false, lastT = 0;
+let listening = false, voiceTarget = null, wordTimer = null;
 let blockElapsed = [], curBlock = -1, countdownTimer = null;
 let lastPosPost = 0, lastPosSent = '', lastStatus = '';
 
@@ -199,21 +213,21 @@ function render() {
     b.items.forEach(it => {
       if (it.t === 'p') {
         const p = el('div', 'p');
-        it.lines.forEach(l => p.appendChild(addFlow(el('div', 'ln', inl(l.spans)), 'line', l.words, l.pause)));
+        it.lines.forEach(l => { const e = addFlow(el('div', 'ln', inl(l.spans)), 'line', l.words, l.pause); e.dataset.w0 = l.w0; p.appendChild(e); });
         sec.appendChild(p);
       } else if (it.t === 'bullet') {
-        sec.appendChild(addFlow(el('div', 'ln bul', inl(it.line.spans)), 'line', it.line.words, it.line.pause));
+        { const e = addFlow(el('div', 'ln bul', inl(it.line.spans)), 'line', it.line.words, it.line.pause); e.dataset.w0 = it.line.w0; sec.appendChild(e); }
       } else if (it.t === 'pause') {
         sec.appendChild(addFlow(el('div', 'pz', 'PAUSA ' + String(it.secs).replace('.', ',') + ' s'), 'pause', 0, it.secs));
       } else if (it.t === 'cue') {
         sec.appendChild(addFlow(el('div', 'cue aid', (it.label ? '<strong>[' + esc(it.label) + ']</strong>' : '') + inl(it.body)), 'cue'));
       } else if (it.t === 'code') {
-        const c = el('div', 'code', (it.lang ? '<span class="lang">' + esc(it.lang) + '</span>' : '') + '<pre></pre><button class="copy">Copiar</button>');
+        const c = el('div', 'code', (it.lang ? '<span class="lang">' + esc(it.lang) + '</span>' : '') + '<pre></pre><button class="copy" data-tip="Copiar este comando al portapapeles. <kbd>⌃⌥C</kbd> copia el siguiente comando del guion.">Copiar</button>');
         c.querySelector('pre').textContent = it.text; c._text = it.text;
         c.querySelector('button').addEventListener('click', ev => { ev.stopPropagation(); copyCode(c); });
         sec.appendChild(addFlow(c, 'code', 0, 0, it.text.split('\n').length));
       } else if (it.t === 'check') {
-        const c = el('div', 'chk aid' + (it.checked ? ' on' : ''), '<span class="box"></span><span class="txt">' + inl(it.text) + '</span>');
+        const c = el('div', 'chk aid' + (it.checked ? ' on' : ''), '<span class="box" data-tip="Clic para marcar como hecho (se recuerda en este guion)"></span><span class="txt">' + inl(it.text) + '</span>');
         c.addEventListener('click', () => { c.classList.toggle('on'); post({ type: 'check', key: it.key, on: c.classList.contains('on') }); });
         sec.appendChild(addFlow(c, 'check'));
       }
@@ -286,9 +300,29 @@ function frame(t) {
     if (pos >= max) { pos = max; setPlaying(false); toast('Fin del guion'); }
     scroller.scrollTop = pos;
     if (blockOf[c.i] != null) blockElapsed[blockOf[c.i]] += dt;
+  } else if (listening && tops.length) {
+    if (voiceTarget != null) {
+      const d = voiceTarget - pos;
+      pos = Math.abs(d) < 0.5 ? voiceTarget : pos + d * Math.min(1, dt * 5);
+      scroller.scrollTop = pos;
+    }
+    const c = current();
+    if (blockOf[c.i] != null) blockElapsed[blockOf[c.i]] += dt;
   }
   updateHud();
   requestAnimationFrame(frame);
+}
+
+// Script word under the reading line (voice follow starts from here).
+function wordAt(c) {
+  const vis = layout.vis || [];
+  for (let i = Math.max(0, c.i); i < vis.length; i++) {
+    const e = vis[i];
+    if (e.dataset.k !== 'line') continue;
+    const w0 = +e.dataset.w0, w = +e.dataset.w;
+    return i === c.i ? w0 + Math.min(w, Math.floor(c.f * w)) : w0;
+  }
+  return 0;
 }
 
 function remainingSecs(c) {
@@ -314,12 +348,12 @@ function updateHud() {
     else { sb.textContent = icon + fmt(el); sb.className = ''; }
   } else sb.textContent = '';
   $('#sRemain').textContent = cfg.show_remaining && c.i >= 0 ? 'Quedan ~' + fmt(remainingSecs(c)) : '';
-  $('#paused').textContent = !playing && script.blocks.length ? 'EN PAUSA' : '';
+  $('#paused').textContent = !playing && !listening && script.blocks.length ? 'EN PAUSA' : '';
   if (bi !== curBlock) curBlock = bi;
-  const st = JSON.stringify([playing, Math.max(0, bi), script.blocks.length]);
-  if (st !== lastStatus) { lastStatus = st; post({ type: 'status', playing, block: Math.max(0, bi), blocks: script.blocks.length }); }
+  const st = JSON.stringify([playing || listening, Math.max(0, bi), script.blocks.length]);
+  if (st !== lastStatus) { lastStatus = st; post({ type: 'status', playing: playing || listening, block: Math.max(0, bi), blocks: script.blocks.length }); }
   const key = c.i + ':' + c.f.toFixed(2);
-  if (now - lastPosPost > 1000 && key !== lastPosSent) { lastPosPost = now; lastPosSent = key; post({ type: 'pos', anchor: Math.max(0, c.i), frac: c.f }); }
+  if (now - lastPosPost > 1000 && key !== lastPosSent) { lastPosPost = now; lastPosSent = key; post({ type: 'pos', anchor: Math.max(0, c.i), frac: c.f, w: wordAt(c) }); }
 }
 
 function setPlaying(on) {
@@ -337,7 +371,8 @@ function setPlaying(on) {
 }
 
 function syncButtons() {
-  $('#bPlay').textContent = playing || countdownTimer ? '⏸' : '▶';
+  $('#bPlay').textContent = playing || countdownTimer || listening ? '⏸' : '▶';
+  if (cfg) $('#bMode').classList.toggle('on', cfg.scroll_mode === 'voice');
   if (cfg) {
     $('#vWpm').textContent = Math.round(cfg.wpm) + ' ppm';
     $('#bCues').classList.toggle('on', !cfg.show_cues);
@@ -434,7 +469,27 @@ window.egz = {
     else if (name === 'copy') copyNext();
     else if (name === 'top') { scrollToY(0, true); blockElapsed = blockElapsed.map(() => 0); }
   },
-  hover(on) { card.classList.toggle('hover', on); },
+  hover(on) { card.classList.toggle('hover', on); if (!on) { setHov(null); hideTip(); } },
+  // Pointer position from Rust (the page gets no mouse-move events in this panel).
+  mouse(x, y) { pointer(x, y); },
+  listening(on, mic) {
+    listening = on; voiceTarget = null; pos = scroller.scrollTop;
+    document.body.classList.toggle('listening', on);
+    $('#micName').textContent = mic || '';
+    if (on) setPlaying(false);
+    syncButtons();
+  },
+  level(x) { $('#mic .meter i').style.width = Math.round(x * 100) + '%'; },
+  // Voice follow: put word `w` (the next one to say) on the reading line.
+  voice(w) {
+    const vis = layout.vis || [];
+    let i = vis.findIndex(e => e.dataset.k === 'line' && +e.dataset.w0 + Math.max(1, +e.dataset.w) > w);
+    if (i < 0) return;
+    const e = vis[i], w0 = +e.dataset.w0, n = Math.max(1, +e.dataset.w);
+    const f = Math.max(0, Math.min(1, (w - w0) / n));
+    const max = scroller.scrollHeight - scroller.clientHeight;
+    voiceTarget = Math.max(0, Math.min(max, tops[i] + f * e.offsetHeight + lhPx() * 0.5 - lineY()));
+  },
   toast,
 };
 
@@ -442,7 +497,8 @@ window.egz = {
 document.addEventListener('click', ev => {
   const b = ev.target.closest('[data-a]'); if (!b) return;
   const a = b.dataset.a;
-  if (a === 'play') egz.cmd('play');
+  if (a === 'play') { if (cfg && cfg.scroll_mode === 'voice') post({ type: 'listen' }); else egz.cmd('play'); }
+  else if (a === 'mode') post({ type: 'set', key: 'scroll_mode', value: cfg.scroll_mode === 'voice' ? 'speed' : 'voice' });
   else if (a === 'faster' || a === 'slower') post({ type: 'set', key: 'wpm', value: cfg.wpm + (a === 'faster' ? 10 : -10) });
   else if (a === 'bigger' || a === 'smaller') post({ type: 'set', key: 'font_px', value: cfg.font_px + (a === 'bigger' ? 2 : -2) });
   else if (a === 'cues') post({ type: 'set', key: 'show_cues', value: !cfg.show_cues });
@@ -458,12 +514,40 @@ document.addEventListener('mousedown', ev => {
 }, true);
 
 // Manual scrolling pauses auto-scroll.
-scroller.addEventListener('wheel', () => { if (playing || countdownTimer) { setPlaying(false); toast('Pausado'); } }, { passive: true });
+scroller.addEventListener('wheel', () => {
+  if (listening) {
+    voiceTarget = null;
+    clearTimeout(wordTimer);
+    wordTimer = setTimeout(() => post({ type: 'word', w: wordAt(current()) }), 300);
+  } else if (playing || countdownTimer) { setPlaying(false); toast('Pausado'); }
+}, { passive: true });
 // While playing, `pos` keeps sub-pixel progress; otherwise follow manual / smooth scrolling.
-scroller.addEventListener('scroll', () => { if (!playing) pos = scroller.scrollTop; });
+scroller.addEventListener('scroll', () => { if (!playing && voiceTarget == null) pos = scroller.scrollTop; });
 window.addEventListener('resize', () => keepPlace(() => {}));
 document.addEventListener('dragover', e => e.preventDefault());
 document.addEventListener('drop', e => e.preventDefault());
+
+// Hover states and tooltips driven by the pointer position Rust sends.
+let hovEl = null, tipEl = null, tipTimer = null;
+function setHov(e) { if (hovEl === e) return; if (hovEl) hovEl.classList.remove('hov'); hovEl = e; if (e) e.classList.add('hov'); }
+function hideTip() { clearTimeout(tipTimer); tipTimer = null; tipEl = null; $('#tip').classList.remove('show'); }
+function showTip(target) {
+  const tip = $('#tip'); tip.innerHTML = target.dataset.tip; tip.classList.add('show');
+  const r = target.getBoundingClientRect(), W = card.clientWidth, H = card.clientHeight;
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  let left = Math.max(8, Math.min(W - tw - 8, r.left + r.width / 2 - tw / 2));
+  let top = r.bottom + 8; if (top + th > H - 8) top = r.top - th - 8;
+  tip.style.left = left + 'px'; tip.style.top = Math.max(8, top) + 'px';
+}
+function pointer(x, y) {
+  const e = document.elementFromPoint(x, y);
+  setHov(e ? e.closest('button,select,input,.chk') : null);
+  const t = e ? e.closest('[data-tip]') : null;
+  if (t === tipEl) return;
+  hideTip(); tipEl = t;
+  if (t) tipTimer = setTimeout(() => showTip(t), 450);
+}
+document.addEventListener('mousedown', hideTip, true);
 
 document.fonts.ready.then(() => keepPlace(() => {}));
 requestAnimationFrame(frame);

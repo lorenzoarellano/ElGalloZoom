@@ -270,6 +270,26 @@ impl LineStyle {
     }
 }
 
+/// How the teleprompter advances.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScrollMode {
+    /// Constant speed in words per minute.
+    Speed,
+    /// Follows your voice (on-device speech recognition).
+    Voice,
+}
+
+/// Languages offered for voice follow (on-device recognition must support them).
+pub const VOICE_LOCALES: [(&str, &str); 6] = [
+    ("es-MX", "Español (México)"),
+    ("es-US", "Español (Estados Unidos)"),
+    ("es-ES", "Español (España)"),
+    ("es-419", "Español (Latinoamérica)"),
+    ("en-US", "English (US)"),
+    ("pt-BR", "Português (Brasil)"),
+];
+
 /// Which blocks of the script the teleprompter shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -376,6 +396,13 @@ pub struct TeleprompterConfig {
     /// Most recent first.
     pub recent: Vec<String>,
 
+    /// Speed (words per minute) or voice follow.
+    pub scroll_mode: ScrollMode,
+    /// Microphone for voice follow (AVCaptureDevice uniqueID); empty = system default.
+    pub mic: String,
+    /// Recognition language, e.g. "es-MX".
+    pub voice_locale: String,
+
     /// Auto-scroll speed in spoken words per minute.
     pub wpm: f32, // 60 .. 300
     /// 3-2-1 before scrolling starts.
@@ -417,6 +444,9 @@ impl Default for TeleprompterConfig {
             enabled: true,
             file: String::new(),
             recent: Vec::new(),
+            scroll_mode: ScrollMode::Speed,
+            mic: String::new(),
+            voice_locale: "es-MX".to_string(),
             wpm: 150.0,
             countdown: true,
             font_px: 34.0,
