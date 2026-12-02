@@ -218,13 +218,22 @@ mod macos_hook {
     const K_CG_EVENT_FLAG_MASK_COMMAND: CGEventFlags = 0x0010_0000; // Command
 
     const K_CG_MOUSE_EVENT_BUTTON_NUMBER: CGEventField = 3;
+    const K_CG_KEYBOARD_EVENT_AUTOREPEAT: CGEventField = 8;
     const K_CG_KEYBOARD_EVENT_KEYCODE: CGEventField = 9;
     const K_CG_SCROLL_WHEEL_EVENT_DELTA_AXIS_1: CGEventField = 11;
     const K_CG_SCROLL_WHEEL_EVENT_POINT_DELTA_AXIS_1: CGEventField = 96;
+    const K_CG_SCROLL_WHEEL_EVENT_IS_CONTINUOUS: CGEventField = 88;
 
     // macOS keycode for F19/F20 (commonly mapped on Logi Options+ on macOS)
     const MACOS_KEYCODE_F19: i64 = 0x50;
     const MACOS_KEYCODE_F20: i64 = 0x5A;
+    const MACOS_KEYCODE_LEFT: i64 = 123;
+    const MACOS_KEYCODE_RIGHT: i64 = 124;
+    const MACOS_KEYCODE_N: i64 = 45;
+    const MACOS_KEYCODE_S: i64 = 1;
+    const MACOS_KEYCODE_T: i64 = 17;
+    const MACOS_KEYCODE_R: i64 = 15;
+    const MACOS_KEYCODE_L: i64 = 37;
 
     type CGEventTapCallBack = unsafe extern "C" fn(
         proxy: CGEventTapProxy,
@@ -281,6 +290,9 @@ mod macos_hook {
 
             if tap.is_null() {
                 // Accessibility permissions not yet granted in System Settings -> Privacy & Security -> Accessibility
+                eprintln!(
+                    "[ELGalloZoom] CGEventTapCreate failed: grant Accessibility permission and restart the app"
+                );
                 return;
             }
 
@@ -334,6 +346,63 @@ mod macos_hook {
             }
             K_CG_EVENT_KEY_DOWN | K_CG_EVENT_KEY_UP => {
                 let keycode = CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE);
+                let is_repeat =
+                    CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_AUTOREPEAT) != 0;
+
+                // Private notes: ⌃⌥→ next, ⌃⌥← previous, ⌃⌥N show/hide. Swallowed so they
+                // never reach the focused app or the keycast.
+                let flags = CGEventGetFlags(event);
+                let ctrl_opt = K_CG_EVENT_FLAG_MASK_CONTROL | K_CG_EVENT_FLAG_MASK_ALTERNATE;
+                if flags & ctrl_opt == ctrl_opt && flags & K_CG_EVENT_FLAG_MASK_COMMAND == 0 {
+                    let cmd = match keycode {
+                        MACOS_KEYCODE_RIGHT => Some(crate::notes::Cmd::Next),
+                        MACOS_KEYCODE_LEFT => Some(crate::notes::Cmd::Prev),
+                        MACOS_KEYCODE_N => Some(crate::notes::Cmd::Toggle),
+                        _ => None,
+                    };
+                    let notes_on = HOOK_STATE
+                        .get()
+                        .and_then(|l| l.lock().ok())
+                        .map_or(false, |st| st.config.notes.enabled);
+                    if let (Some(cmd), true) = (cmd, notes_on) {
+                        if type_ == K_CG_EVENT_KEY_DOWN && !is_repeat {
+                            crate::notes::command(cmd);
+                        }
+                        return null_mut();
+                    }
+
+                    // Stopwatch: ⌃⌥S start/pause, ⌃⌥R reset, ⌃⌥L lap, ⌃⌥T show/hide.
+                    let timer_cmd = match keycode {
+                        MACOS_KEYCODE_S => Some(crate::timer::Cmd::StartPause),
+                        MACOS_KEYCODE_R => Some(crate::timer::Cmd::Reset),
+                        MACOS_KEYCODE_L => Some(crate::timer::Cmd::Lap),
+                        MACOS_KEYCODE_T => Some(crate::timer::Cmd::Toggle),
+                        _ => None,
+                    };
+                    let timer_on = HOOK_STATE
+                        .get()
+                        .and_then(|l| l.lock().ok())
+                        .map_or(false, |st| st.config.timer.enabled);
+                    if let (Some(cmd), true) = (timer_cmd, timer_on) {
+                        if type_ == K_CG_EVENT_KEY_DOWN && !is_repeat {
+                            crate::timer::command(cmd);
+                        }
+                        return null_mut();
+                    }
+                }
+
+                if type_ == K_CG_EVENT_KEY_DOWN
+                    && !is_repeat
+                    && keycode != MACOS_KEYCODE_F19
+                    && keycode != MACOS_KEYCODE_F20
+                {
+                    let keycast = HOOK_STATE.get().and_then(|l| l.lock().ok()).and_then(|st| {
+                        st.config.keycast_enabled.then_some(st.config.keycast_mode)
+                    });
+                    if let Some(mode) = keycast {
+                        crate::keycast::submit(keycode as u16, CGEventGetFlags(event), mode);
+                    }
+                }
                 if keycode == MACOS_KEYCODE_F19 || keycode == MACOS_KEYCODE_F20 {
                     let is_down = type_ == K_CG_EVENT_KEY_DOWN;
                     if is_down && !F24_HELD.swap(true, Ordering::SeqCst) {
@@ -374,11 +443,21 @@ mod macos_hook {
                                 K_CG_SCROLL_WHEEL_EVENT_POINT_DELTA_AXIS_1,
                             ) as f32;
 
-                            let notches = if pt_delta.abs() > 0.01 {
+                            let mut notches = if pt_delta.abs() > 0.01 {
                                 (pt_delta / 15.0).clamp(-3.0, 3.0)
                             } else {
                                 line_delta.clamp(-3.0, 3.0)
                             };
+
+                            // Trackpads report "natural" scrolling (swipe up => negative
+                            // delta). Flip so swiping up zooms in, like a wheel notch up.
+                            let is_continuous = CGEventGetIntegerValueField(
+                                event,
+                                K_CG_SCROLL_WHEEL_EVENT_IS_CONTINUOUS,
+                            ) != 0;
+                            if is_continuous {
+                                notches = -notches;
+                            }
 
                             if notches.abs() > 0.001 {
                                 let step = st.config.zoom_step;

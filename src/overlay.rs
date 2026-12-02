@@ -250,152 +250,29 @@ mod imp {
 }
 
 // ============================================================================
-// MACOS ADAPTER (Main-Queue Dispatched Click-Through NSWindow Overlay)
+// MACOS ADAPTER (spotlight is a radial gradient layer drawn inside the
+// magnifier window; see magnifier.rs. This type only forwards parameters.)
 // ============================================================================
 #[cfg(target_os = "macos")]
 mod imp {
-    use objc::runtime::{Class, Object, BOOL, NO, YES};
-    use objc::{msg_send, sel, sel_impl};
-    use std::ffi::c_void;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct NSPoint {
-        x: f64,
-        y: f64,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct NSSize {
-        width: f64,
-        height: f64,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct NSRect {
-        origin: NSPoint,
-        size: NSSize,
-    }
-
-    extern "C" {
-        static _dispatch_main_q: c_void;
-        fn dispatch_async_f(
-            queue: *const c_void,
-            context: *mut c_void,
-            work: unsafe extern "C" fn(*mut c_void),
-        );
-    }
-
-    static NS_OVERLAY_WIN: AtomicUsize = AtomicUsize::new(0);
-
-    pub struct SpotlightOverlay {
-        is_visible: bool,
-    }
-
-    struct OverlayUpdateCmd {
-        opacity: f64,
-        visible: bool,
-    }
-
-    unsafe extern "C" fn apply_on_main_thread(ctx: *mut c_void) {
-        let cmd = Box::from_raw(ctx as *mut OverlayUpdateCmd);
-        let mut win_ptr = NS_OVERLAY_WIN.load(Ordering::SeqCst) as *mut Object;
-
-        if win_ptr.is_null() && cmd.visible {
-            if let (Some(screen_cls), Some(win_cls)) =
-                (Class::get("NSScreen"), Class::get("NSWindow"))
-            {
-                let main_screen: *mut Object = msg_send![screen_cls, mainScreen];
-                if !main_screen.is_null() {
-                    let frame: NSRect = msg_send![main_screen, frame];
-                    let alloc: *mut Object = msg_send![win_cls, alloc];
-                    // styleMask 0 = NSWindowStyleMaskBorderless, backing 2 = NSBackingStoreBuffered
-                    let win: *mut Object = msg_send![
-                        alloc,
-                        initWithContentRect: frame
-                        styleMask: 0usize
-                        backing: 2usize
-                        defer: NO
-                    ];
-                    if !win.is_null() {
-                        let _: () = msg_send![win, setOpaque: NO];
-                        let _: () = msg_send![win, setIgnoresMouseEvents: YES];
-                        // NSStatusWindowLevel = 25
-                        let _: () = msg_send![win, setLevel: 25isize];
-                        // CanJoinAllSpaces (1 << 0) | Stationary (1 << 4) | IgnoresCycle (1 << 6)
-                        let behavior: usize = (1 << 0) | (1 << 4) | (1 << 6);
-                        let _: () = msg_send![win, setCollectionBehavior: behavior];
-
-                        if let Some(color_cls) = Class::get("NSColor") {
-                            let black: *mut Object = msg_send![
-                                color_cls,
-                                colorWithCalibratedWhite: 0.0f64
-                                alpha: 1.0f64
-                            ];
-                            let _: () = msg_send![win, setBackgroundColor: black];
-                        }
-
-                        NS_OVERLAY_WIN.store(win as usize, Ordering::SeqCst);
-                        win_ptr = win;
-                    }
-                }
-            }
-        }
-
-        if !win_ptr.is_null() {
-            if cmd.visible {
-                let _: () = msg_send![win_ptr, setAlphaValue: cmd.opacity * 0.45];
-                let _: () = msg_send![win_ptr, orderFrontRegardless];
-            } else {
-                let _: () = msg_send![win_ptr, orderOut: std::ptr::null_mut::<Object>()];
-            }
-        }
-    }
+    pub struct SpotlightOverlay;
 
     impl SpotlightOverlay {
         pub fn new() -> Self {
-            Self { is_visible: false }
+            Self
         }
 
-        pub fn update(
-            &mut self,
-            _cursor_x: i32,
-            _cursor_y: i32,
-            max_opacity: f32,
-            _radius_px: f32,
-        ) {
-            self.is_visible = true;
-            let cmd = Box::new(OverlayUpdateCmd {
-                opacity: max_opacity.clamp(0.0, 0.85) as f64,
-                visible: true,
-            });
-            unsafe {
-                dispatch_async_f(
-                    &_dispatch_main_q as *const c_void,
-                    Box::into_raw(cmd) as *mut c_void,
-                    apply_on_main_thread,
-                );
-            }
+        pub fn update(&mut self, cursor_x: i32, cursor_y: i32, max_opacity: f32, radius_px: f32) {
+            crate::magnifier::set_mac_spotlight(
+                cursor_x as f32,
+                cursor_y as f32,
+                max_opacity.clamp(0.0, 0.85),
+                radius_px,
+            );
         }
 
         pub fn hide(&mut self) {
-            if self.is_visible {
-                self.is_visible = false;
-                let cmd = Box::new(OverlayUpdateCmd {
-                    opacity: 0.0,
-                    visible: false,
-                });
-                unsafe {
-                    dispatch_async_f(
-                        &_dispatch_main_q as *const c_void,
-                        Box::into_raw(cmd) as *mut c_void,
-                        apply_on_main_thread,
-                    );
-                }
-            }
+            crate::magnifier::set_mac_spotlight(0.0, 0.0, 0.0, 0.0);
         }
     }
 }

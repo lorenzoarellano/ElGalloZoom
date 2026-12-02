@@ -134,11 +134,29 @@ pub fn store_tray_hwnd_and_remove() {
     }
 }
 
+#[derive(PartialEq, Clone, Copy)]
+enum Tab {
+    Zoom,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Keycast,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Notes,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Timer,
+}
+
 pub struct EgzApp {
     state: Arc<Mutex<SharedState>>,
     tray: Option<TrayControls>,
     logo_texture: Option<egui::TextureHandle>,
     startup_frame: u8,
+    tab: Tab,
+    #[cfg(target_os = "macos")]
+    kc_ui: crate::ui_keycast::KeycastUi,
+    #[cfg(target_os = "macos")]
+    notes_ui: crate::ui_notes::NotesUi,
+    #[cfg(target_os = "macos")]
+    timer_ui: crate::ui_timer::TimerUi,
 }
 
 impl EgzApp {
@@ -171,6 +189,13 @@ impl EgzApp {
             tray,
             logo_texture,
             startup_frame: 0,
+            tab: Tab::Zoom,
+            #[cfg(target_os = "macos")]
+            kc_ui: Default::default(),
+            #[cfg(target_os = "macos")]
+            notes_ui: Default::default(),
+            #[cfg(target_os = "macos")]
+            timer_ui: Default::default(),
         }
     }
 }
@@ -290,6 +315,16 @@ impl eframe::App for EgzApp {
             });
 
             ui.add_space(8.0);
+            #[cfg(target_os = "macos")]
+            {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.tab, Tab::Zoom, "Zoom y Spotlight");
+                    ui.selectable_value(&mut self.tab, Tab::Keycast, "Teclas en pantalla");
+                    ui.selectable_value(&mut self.tab, Tab::Notes, "Notas");
+                    ui.selectable_value(&mut self.tab, Tab::Timer, "Cronómetro");
+                });
+                ui.add_space(2.0);
+            }
             ui.separator();
             ui.add_space(6.0);
 
@@ -303,158 +338,205 @@ impl eframe::App for EgzApp {
                     }
                 }
 
-                ui.horizontal(|ui| {
-                    let status_color = if st.zoom_enabled {
-                        egui::Color32::from_rgb(80, 210, 120)
-                    } else {
-                        egui::Color32::from_rgb(220, 90, 90)
-                    };
-                    if ui
-                        .checkbox(&mut st.zoom_enabled, "")
-                        .on_hover_text("Activar / Pausar el motor de zoom")
-                        .changed()
-                    {
-                        if !st.zoom_enabled {
-                            st.target_zoom = 1.0;
-                            st.f24_toggled = false;
-                        }
-                        if let Some(tray) = &self.tray {
-                            tray.toggle_item.set_checked(st.zoom_enabled);
-                        }
-                    }
-                    ui.colored_label(
-                        status_color,
-                        if st.zoom_enabled {
-                            "● Motor de Zoom Activo"
-                        } else {
-                            "● Motor de Zoom Pausado"
-                        },
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("Zoom actual: {:.2}x", st.current_zoom))
-                                .monospace(),
-                        );
-                    });
-                });
-
-                ui.add_space(8.0);
-
-                egui::Grid::new("egz_settings_grid")
-                    .num_columns(2)
-                    .spacing([16.0, 10.0])
-                    .striped(true)
-                    .show(ui, |ui| {
-                        ui.label("Paso de Zoom (Step):");
-                        if ui
-                            .add(
-                                egui::Slider::new(&mut st.config.zoom_step, 0.2..=2.0)
-                                    .suffix("x")
-                                    .step_by(0.05),
-                            )
-                            .changed()
-                        {
-                            config_changed = true;
-                        }
-                        ui.end_row();
-
-                        ui.label("Zoom Máximo:");
-                        if ui
-                            .add(
-                                egui::Slider::new(&mut st.config.max_zoom, 1.5..=10.0)
-                                    .suffix("x")
-                                    .step_by(0.1),
-                            )
-                            .changed()
-                        {
-                            config_changed = true;
-                        }
-                        ui.end_row();
-
-                        ui.label("Suavidad (Smoothness):");
-                        if ui
-                            .add(
-                                egui::Slider::new(&mut st.config.smoothness, 0.05..=0.40)
-                                    .step_by(0.01),
-                            )
-                            .on_hover_text("0.05 = Cinematográfico / 0.40 = Instantáneo")
-                            .changed()
-                        {
-                            config_changed = true;
-                        }
-                        ui.end_row();
-
-                        ui.label("Atajo / Disparador:");
-                        egui::ComboBox::from_id_salt("trigger_mode_combo")
-                            .selected_text(st.config.trigger_mode.label())
-                            .width(240.0)
-                            .show_ui(ui, |ui| {
-                                let modes = [
-                                    TriggerMode::CtrlAltWheel,
-                                    TriggerMode::AltWheel,
-                                    TriggerMode::Mouse4Wheel,
-                                    TriggerMode::Mouse5Wheel,
-                                    TriggerMode::F24ToggleAndWheel,
-                                ];
-                                for mode in modes {
-                                    if ui
-                                        .selectable_value(
-                                            &mut st.config.trigger_mode,
-                                            mode,
-                                            mode.label(),
-                                        )
-                                        .changed()
-                                    {
-                                        config_changed = true;
-                                    }
-                                }
-                            });
-                        ui.end_row();
-                    });
-
-                ui.add_space(10.0);
-                ui.separator();
-                ui.add_space(6.0);
-
-                if ui
-                    .checkbox(
-                        &mut st.config.spotlight_enabled,
-                        "Activar Sombreado / Viñeta (Spotlight Overlay)",
-                    )
-                    .changed()
-                {
-                    config_changed = true;
+                #[cfg(target_os = "macos")]
+                if self.tab == Tab::Keycast {
+                    egui::ScrollArea::vertical()
+                        .max_height((ui.available_height() - 48.0).max(120.0))
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            config_changed |= crate::ui_keycast::keycast_panel(
+                                ui,
+                                &mut st.config,
+                                &mut self.kc_ui,
+                            );
+                        });
                 }
 
-                ui.add_enabled_ui(st.config.spotlight_enabled, |ui| {
-                    egui::Grid::new("egz_spotlight_grid")
+                #[cfg(target_os = "macos")]
+                if self.tab == Tab::Notes {
+                    egui::ScrollArea::vertical()
+                        .id_salt("notes_scroll")
+                        .max_height((ui.available_height() - 48.0).max(120.0))
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            config_changed |= crate::ui_notes::notes_panel(
+                                ui,
+                                &mut st.config,
+                                &mut self.notes_ui,
+                            );
+                        });
+                }
+
+                #[cfg(target_os = "macos")]
+                if self.tab == Tab::Timer {
+                    egui::ScrollArea::vertical()
+                        .id_salt("timer_scroll")
+                        .max_height((ui.available_height() - 48.0).max(120.0))
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            config_changed |= crate::ui_timer::timer_panel(
+                                ui,
+                                &mut st.config,
+                                &mut self.timer_ui,
+                            );
+                        });
+                }
+
+                if self.tab == Tab::Zoom {
+                    ui.horizontal(|ui| {
+                        let status_color = if st.zoom_enabled {
+                            egui::Color32::from_rgb(80, 210, 120)
+                        } else {
+                            egui::Color32::from_rgb(220, 90, 90)
+                        };
+                        if ui
+                            .checkbox(&mut st.zoom_enabled, "")
+                            .on_hover_text("Activar / Pausar el motor de zoom")
+                            .changed()
+                        {
+                            if !st.zoom_enabled {
+                                st.target_zoom = 1.0;
+                                st.f24_toggled = false;
+                            }
+                            if let Some(tray) = &self.tray {
+                                tray.toggle_item.set_checked(st.zoom_enabled);
+                            }
+                        }
+                        ui.colored_label(
+                            status_color,
+                            if st.zoom_enabled {
+                                "● Motor de Zoom Activo"
+                            } else {
+                                "● Motor de Zoom Pausado"
+                            },
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(format!("Zoom actual: {:.2}x", st.current_zoom))
+                                    .monospace(),
+                            );
+                        });
+                    });
+
+                    ui.add_space(8.0);
+
+                    egui::Grid::new("egz_settings_grid")
                         .num_columns(2)
                         .spacing([16.0, 10.0])
+                        .striped(true)
                         .show(ui, |ui| {
-                            ui.label("Opacidad del Sombreado:");
-                            let mut pct = (st.config.spotlight_opacity * 100.0).round();
-                            if ui
-                                .add(egui::Slider::new(&mut pct, 0.0..=85.0).suffix("%"))
-                                .changed()
-                            {
-                                st.config.spotlight_opacity = (pct / 100.0).clamp(0.0, 0.85);
-                                config_changed = true;
-                            }
-                            ui.end_row();
-
-                            ui.label("Radio del Foco (px):");
+                            ui.label("Paso de Zoom (Step):");
                             if ui
                                 .add(
-                                    egui::Slider::new(&mut st.config.spotlight_radius, 80.0..=600.0)
-                                        .suffix(" px"),
+                                    egui::Slider::new(&mut st.config.zoom_step, 0.2..=2.0)
+                                        .suffix("x")
+                                        .step_by(0.05),
                                 )
                                 .changed()
                             {
                                 config_changed = true;
                             }
                             ui.end_row();
+
+                            ui.label("Zoom Máximo:");
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut st.config.max_zoom, 1.5..=10.0)
+                                        .suffix("x")
+                                        .step_by(0.1),
+                                )
+                                .changed()
+                            {
+                                config_changed = true;
+                            }
+                            ui.end_row();
+
+                            ui.label("Suavidad (Smoothness):");
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut st.config.smoothness, 0.05..=0.40)
+                                        .step_by(0.01),
+                                )
+                                .on_hover_text("0.05 = Cinematográfico / 0.40 = Instantáneo")
+                                .changed()
+                            {
+                                config_changed = true;
+                            }
+                            ui.end_row();
+
+                            ui.label("Atajo / Disparador:");
+                            egui::ComboBox::from_id_salt("trigger_mode_combo")
+                                .selected_text(st.config.trigger_mode.label())
+                                .width(240.0)
+                                .show_ui(ui, |ui| {
+                                    let modes = [
+                                        TriggerMode::CtrlAltWheel,
+                                        TriggerMode::AltWheel,
+                                        TriggerMode::Mouse4Wheel,
+                                        TriggerMode::Mouse5Wheel,
+                                        TriggerMode::F24ToggleAndWheel,
+                                    ];
+                                    for mode in modes {
+                                        if ui
+                                            .selectable_value(
+                                                &mut st.config.trigger_mode,
+                                                mode,
+                                                mode.label(),
+                                            )
+                                            .changed()
+                                        {
+                                            config_changed = true;
+                                        }
+                                    }
+                                });
+                            ui.end_row();
                         });
-                });
+
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+
+                    if ui
+                        .checkbox(
+                            &mut st.config.spotlight_enabled,
+                            "Activar Sombreado / Viñeta (Spotlight Overlay)",
+                        )
+                        .changed()
+                    {
+                        config_changed = true;
+                    }
+
+                    ui.add_enabled_ui(st.config.spotlight_enabled, |ui| {
+                        egui::Grid::new("egz_spotlight_grid")
+                            .num_columns(2)
+                            .spacing([16.0, 10.0])
+                            .show(ui, |ui| {
+                                ui.label("Opacidad del Sombreado:");
+                                let mut pct = (st.config.spotlight_opacity * 100.0).round();
+                                if ui
+                                    .add(egui::Slider::new(&mut pct, 0.0..=85.0).suffix("%"))
+                                    .changed()
+                                {
+                                    st.config.spotlight_opacity = (pct / 100.0).clamp(0.0, 0.85);
+                                    config_changed = true;
+                                }
+                                ui.end_row();
+
+                                ui.label("Radio del Foco (px):");
+                                if ui
+                                    .add(
+                                        egui::Slider::new(&mut st.config.spotlight_radius, 80.0..=600.0)
+                                            .suffix(" px"),
+                                    )
+                                    .changed()
+                                {
+                                    config_changed = true;
+                                }
+                                ui.end_row();
+                            });
+                    });
+
+                }
 
                 if config_changed {
                     st.config.save();
