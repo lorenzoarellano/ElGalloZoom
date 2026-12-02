@@ -86,7 +86,7 @@ body.nocues .aid { display: none !important; }
 /* Toolbar (on hover) */
 #toolbar { position: absolute; top: 8px; left: 50%; transform: translate(-50%, -8px); z-index: 5; display: flex; align-items: center; gap: 4px;
   padding: 5px 6px; border-radius: 12px; background: rgba(12,12,12,.94); border: 1px solid rgba(255,255,255,.12);
-  font: 600 12px var(--ui); color: #e8e8e8; opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; white-space: nowrap; cursor: grab; }
+  font: 600 12px var(--ui); color: #e8e8e8; opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; white-space: nowrap; }
 #card.hover #toolbar { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
 #toolbar button, #toolbar select { font: 600 12px var(--ui); color: #e8e8e8; background: rgba(255,255,255,.07);
   border: 1px solid rgba(255,255,255,.10); border-radius: 8px; height: 28px; min-width: 28px; padding: 0 7px; cursor: pointer; }
@@ -451,14 +451,11 @@ document.addEventListener('click', ev => {
 $('#rOpacity').addEventListener('input', e => post({ type: 'set', key: 'opacity', value: +e.target.value / 100 }));
 $('#sFilter').addEventListener('change', e => post({ type: 'set', key: 'filter', value: e.target.value }));
 
-// Drag the panel from the toolbar background or the bottom helpers; resize from the grip.
+// Dragging and resizing are native (anywhere on the panel; resize from the bottom-right
+// corner). Sliders and dropdowns need the press for themselves.
 document.addEventListener('mousedown', ev => {
-  if (ev.button !== 0) return;
-  if (ev.target.id === 'grip') { post({ type: 'resize' }); ev.preventDefault(); return; }
-  const onBar = ev.target.closest('#toolbar') && !ev.target.closest('button,select,input');
-  const onStatus = ev.target.closest('#status');
-  if (onBar || onStatus) { post({ type: 'drag' }); ev.preventDefault(); }
-});
+  if (ev.target.closest('input,select')) post({ type: 'nodrag' });
+}, true);
 
 // Manual scrolling pauses auto-scroll.
 scroller.addEventListener('wheel', () => { if (playing || countdownTimer) { setPlaying(false); toast('Pausado'); } }, { passive: true });

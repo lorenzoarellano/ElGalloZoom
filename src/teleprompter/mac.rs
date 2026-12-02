@@ -94,12 +94,21 @@ const PANEL_HTML: &str = include_str!("panel.html");
 const FONT_REGULAR: &[u8] = include_bytes!("../../assets/fonts/AtkinsonHyperlegible-Regular.ttf");
 const FONT_BOLD: &[u8] = include_bytes!("../../assets/fonts/AtkinsonHyperlegible-Bold.ttf");
 
+/// A mouse press on the panel. It becomes a move (or a resize, from the bottom-right
+/// corner) once the mouse travels a few points with the button held; a press that
+/// doesn't move stays a normal click for the page.
 #[derive(Clone, Copy)]
 struct Drag {
     resize: bool,
     mouse: CGPoint,
     frame: CGRect,
+    active: bool,
 }
+
+/// Points the mouse must travel before a press turns into a drag.
+const DRAG_THRESHOLD: f64 = 4.0;
+/// Size of the resize corner (bottom-right).
+const RESIZE_CORNER: f64 = 26.0;
 
 struct State {
     panel: *mut Object,
@@ -351,11 +360,12 @@ impl State {
                 self.send_config(&cfg);
                 self.apply_size(&cfg);
             }
-            "drag" | "resize" => unsafe {
-                let mouse: CGPoint = msg_send![objc::class!(NSEvent), mouseLocation];
-                let frame: CGRect = msg_send![self.panel, frame];
-                self.drag = Some(Drag { resize: kind == "resize", mouse, frame });
-            },
+            // Pressed a slider or a dropdown: that press must not move the panel.
+            "nodrag" => {
+                if self.drag.map_or(false, |d| !d.active) {
+                    self.drag = None;
+                }
+            }
             "settings" => open_settings(),
             "hide" => self.hide(),
             "open" => return true,
@@ -376,20 +386,29 @@ impl State {
             let mouse: CGPoint = msg_send![objc::class!(NSEvent), mouseLocation];
             let frame: CGRect = msg_send![self.panel, frame];
 
-            if let Some(d) = self.drag {
+            if let Some(mut d) = self.drag {
                 let buttons: usize = msg_send![objc::class!(NSEvent), pressedMouseButtons];
                 let (dx, dy) = (mouse.x - d.mouse.x, mouse.y - d.mouse.y);
+                if !d.active && buttons & 1 != 0 && dx.hypot(dy) >= DRAG_THRESHOLD {
+                    d.active = true;
+                    self.drag = Some(d);
+                }
                 if buttons & 1 == 0 {
+                    // Released: a press that never moved was just a click.
                     self.drag = None;
-                    self.remember_frame();
-                    self.save_now();
-                    if d.resize {
+                    if d.active {
+                        self.remember_frame();
+                        self.save_now();
+                    }
+                    if d.active && d.resize {
                         let f: CGRect = msg_send![self.panel, frame];
                         update_config(|c| {
                             c.panel_w = f.size.width.round() as f32;
                             c.panel_h = f.size.height.round() as f32;
                         });
                     }
+                } else if !d.active {
+                    // Not moved enough yet.
                 } else if d.resize {
                     let w = (d.frame.size.width + dx).max(MIN_W);
                     let h = (d.frame.size.height - dy).max(MIN_H);
@@ -400,7 +419,7 @@ impl State {
                 }
             }
 
-            let inside = frame.contains(mouse) || self.drag.is_some();
+            let inside = frame.contains(mouse) || self.drag.map_or(false, |d| d.active);
             if inside != self.hover {
                 self.hover = inside;
                 self.js(if inside { "egz.hover(true)" } else { "egz.hover(false)" });
@@ -414,6 +433,20 @@ impl State {
         }
         if self.dirty && self.last_save.elapsed().as_secs() >= 3 {
             self.save_now();
+        }
+    }
+
+    /// Called from the web view's native mouseDown, before the page sees the click.
+    fn begin_press(&mut self) {
+        if self.panel.is_null() {
+            return;
+        }
+        unsafe {
+            let mouse: CGPoint = msg_send![objc::class!(NSEvent), mouseLocation];
+            let frame: CGRect = msg_send![self.panel, frame];
+            let right = frame.origin.x + frame.size.width;
+            let resize = mouse.x >= right - RESIZE_CORNER && mouse.y <= frame.origin.y + RESIZE_CORNER;
+            self.drag = Some(Drag { resize, mouse, frame, active: false });
         }
     }
 
@@ -654,6 +687,7 @@ fn webview_class() -> Option<&'static Class> {
         let Some(base) = Class::get("WKWebView") else { return };
         let Some(mut decl) = ClassDecl::new("EGZTeleWebView", base) else { return };
         decl.add_method(sel!(acceptsFirstMouse:), yes_with_arg as extern "C" fn(&Object, Sel, *mut Object) -> BOOL);
+        decl.add_method(sel!(mouseDown:), on_mouse_down as extern "C" fn(&Object, Sel, *mut Object));
         decl.add_method(sel!(draggingEntered:), drag_copy as extern "C" fn(&Object, Sel, *mut Object) -> usize);
         decl.add_method(sel!(draggingUpdated:), drag_copy as extern "C" fn(&Object, Sel, *mut Object) -> usize);
         decl.add_method(
@@ -671,6 +705,17 @@ fn webview_class() -> Option<&'static Class> {
 
 extern "C" fn yes_with_arg(_: &Object, _: Sel, _: *mut Object) -> BOOL {
     YES
+}
+
+/// Native press tracking: dragging works anywhere on the panel without relying on the
+/// page receiving mouse events (the panel is never the key window).
+extern "C" fn on_mouse_down(this: &Object, _: Sel, event: *mut Object) {
+    with_state(|s| s.begin_press());
+    unsafe {
+        if let Some(base) = Class::get("WKWebView") {
+            let _: () = msg_send![super(this, base), mouseDown: event];
+        }
+    }
 }
 
 extern "C" fn drag_copy(_: &Object, _: Sel, _: *mut Object) -> usize {
