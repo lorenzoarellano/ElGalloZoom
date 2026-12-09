@@ -549,6 +549,75 @@ impl TimerConfig {
     }
 }
 
+/// How a detected secret is hidden.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CensorStyle {
+    /// Opaque black box, optionally labelled "OCULTO".
+    Solid,
+    /// Live blur of what is underneath plus a dark Capibara tint.
+    Blur,
+}
+
+impl CensorStyle {
+    pub const ALL: [CensorStyle; 2] = [CensorStyle::Solid, CensorStyle::Blur];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CensorStyle::Solid => "Caja negra sólida",
+            CensorStyle::Blur => "Difuminado oscuro (Capibara)",
+        }
+    }
+}
+
+/// Live secret censor: OCR (Apple Vision, on-device) finds API keys on screen and a
+/// click-through overlay hides them. Nothing leaves the machine.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CensorConfig {
+    /// Censoring is running right now (toggled by the hotkey, tray or settings).
+    pub active: bool,
+    /// Global hotkey ⌃⌥X toggles `active`.
+    pub hotkey_enabled: bool,
+    /// Time between OCR passes, 150 ..= 1000 ms.
+    pub interval_ms: u32,
+    pub style: CensorStyle,
+    /// Write "OCULTO" on solid boxes that are large enough.
+    pub show_label: bool,
+    /// Safety margin around each secret, in points.
+    pub padding: f32, // 0 .. 16
+    /// Vision "accurate" recognition (slower, better on tiny text).
+    pub accurate: bool,
+    /// Built-in patterns (Anthropic, OpenAI, GitHub, AWS, Stripe, Google, JWT, .env).
+    pub builtin: bool,
+    /// Extra words / patterns (`*` matches any run of characters), case-insensitive.
+    pub custom: Vec<String>,
+}
+
+impl Default for CensorConfig {
+    fn default() -> Self {
+        Self {
+            active: false,
+            hotkey_enabled: true,
+            interval_ms: 250,
+            style: CensorStyle::Solid,
+            show_label: true,
+            padding: 4.0,
+            accurate: false,
+            builtin: true,
+            custom: Vec::new(),
+        }
+    }
+}
+
+impl CensorConfig {
+    pub const INTERVAL_RANGE: std::ops::RangeInclusive<u32> = 150..=1000;
+
+    pub fn interval(&self) -> u32 {
+        self.interval_ms.clamp(*Self::INTERVAL_RANGE.start(), *Self::INTERVAL_RANGE.end())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -565,6 +634,7 @@ pub struct AppConfig {
     #[serde(alias = "notes")]
     pub teleprompter: TeleprompterConfig,
     pub timer: TimerConfig,
+    pub censor: CensorConfig,
 }
 
 impl Default for AppConfig {
@@ -582,6 +652,7 @@ impl Default for AppConfig {
             keycast_style: KeycastStyle::default(),
             teleprompter: TeleprompterConfig::default(),
             timer: TimerConfig::default(),
+            censor: CensorConfig::default(),
         }
     }
 }
@@ -684,5 +755,17 @@ mod tests {
         let back: AppConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(back.teleprompter.line_style, LineStyle::Arrows);
         assert_eq!(back.teleprompter.filter, TpFilter::Shorts);
+    }
+
+    #[test]
+    fn config_without_censor_loads_with_defaults() {
+        let cfg: AppConfig = serde_json::from_str(r#"{"zoom_step": 0.4}"#).unwrap();
+        assert!(!cfg.censor.active);
+        assert_eq!(cfg.censor.interval(), 250);
+        let partial: AppConfig =
+            serde_json::from_str(r#"{"censor": {"style": "blur", "interval_ms": 5}}"#).unwrap();
+        assert_eq!(partial.censor.style, CensorStyle::Blur);
+        assert_eq!(partial.censor.interval(), 150); // clamped
+        assert!(partial.censor.hotkey_enabled);
     }
 }

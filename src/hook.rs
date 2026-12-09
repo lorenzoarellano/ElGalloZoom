@@ -239,6 +239,7 @@ mod macos_hook {
     const MACOS_KEYCODE_T: i64 = 17;
     const MACOS_KEYCODE_R: i64 = 15;
     const MACOS_KEYCODE_L: i64 = 37;
+    const MACOS_KEYCODE_X: i64 = 7;
 
     type CGEventTapCallBack = unsafe extern "C" fn(
         proxy: CGEventTapProxy,
@@ -400,6 +401,18 @@ mod macos_hook {
                     if let (Some(cmd), true) = (timer_cmd, timer_on) {
                         if type_ == K_CG_EVENT_KEY_DOWN && !is_repeat {
                             crate::timer::command(cmd);
+                        }
+                        return null_mut();
+                    }
+
+                    // Secret censor: ⌃⌥X turns the live censor on / off.
+                    let censor_on = HOOK_STATE
+                        .get()
+                        .and_then(|l| l.lock().ok())
+                        .map_or(false, |st| st.config.censor.hotkey_enabled);
+                    if keycode == MACOS_KEYCODE_X && censor_on {
+                        if type_ == K_CG_EVENT_KEY_DOWN && !is_repeat {
+                            crate::censor::command(crate::censor::Cmd::Toggle);
                         }
                         return null_mut();
                     }

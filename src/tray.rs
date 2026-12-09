@@ -72,15 +72,21 @@ pub fn build_tray(state: Arc<Mutex<SharedState>>, egui_ctx: egui::Context) -> Op
     let menu = Menu::new();
     let settings_item = MenuItem::new("Configuración...", true, None);
     let toggle_item = CheckMenuItem::new("Activar / Pausar Zoom", true, true, None);
+    #[cfg(target_os = "macos")]
+    let censor_item = MenuItem::new("Censurar secretos: activar / pausar (⌃⌥X)", true, None);
     let separator = PredefinedMenuItem::separator();
     let quit_item = MenuItem::new("Salir", true, None);
 
     let settings_id = settings_item.id().clone();
     let toggle_id = toggle_item.id().clone();
     let quit_id = quit_item.id().clone();
+    #[cfg(target_os = "macos")]
+    let censor_id = censor_item.id().clone();
 
     let _ = menu.append(&settings_item);
     let _ = menu.append(&toggle_item);
+    #[cfg(target_os = "macos")]
+    let _ = menu.append(&censor_item);
     let _ = menu.append(&separator);
     let _ = menu.append(&quit_item);
 
@@ -89,6 +95,11 @@ pub fn build_tray(state: Arc<Mutex<SharedState>>, egui_ctx: egui::Context) -> Op
     let state_menu = Arc::clone(&state);
     let ctx_menu = egui_ctx.clone();
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        #[cfg(target_os = "macos")]
+        if event.id == censor_id {
+            crate::censor::command(crate::censor::Cmd::Toggle);
+            return;
+        }
         if event.id == settings_id {
             show_settings_window(&state_menu, &ctx_menu);
         } else if event.id == toggle_id {
@@ -105,6 +116,7 @@ pub fn build_tray(state: Arc<Mutex<SharedState>>, egui_ctx: egui::Context) -> Op
                 st.should_quit = true;
             }
             store_tray_hwnd_and_remove();
+            crate::censor::shutdown();
             cleanup_magnification();
             std::process::exit(0);
         }
