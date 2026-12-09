@@ -6,6 +6,12 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=AVFoundation");
         println!("cargo:rustc-link-lib=framework=CoreMedia");
         println!("cargo:rustc-link-lib=framework=Speech");
+        // Secret censor: on-device OCR (Vision) and screen capture. ScreenCaptureKit
+        // (macOS 12.3+) is weak-linked so older systems still launch the app; the
+        // code checks for its classes at runtime.
+        println!("cargo:rustc-link-lib=framework=Vision");
+        println!("cargo:rustc-link-arg=-weak_framework");
+        println!("cargo:rustc-link-arg=ScreenCaptureKit");
     }
     #[cfg(target_os = "windows")]
     {

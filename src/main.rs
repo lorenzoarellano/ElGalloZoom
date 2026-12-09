@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod censor;
 mod config;
 mod hook;
 mod keycast;
@@ -11,6 +12,8 @@ mod timer;
 mod overlay;
 mod tray;
 mod ui;
+#[cfg(target_os = "macos")]
+mod ui_censor;
 #[cfg(target_os = "macos")]
 mod ui_keycast;
 #[cfg(target_os = "macos")]
@@ -100,6 +103,9 @@ fn main() -> eframe::Result<()> {
     // Stopwatch: restore a saved run (and show it if it was on screen).
     timer::init(Arc::clone(&shared_state));
 
+    // Secret censor: resumes if it was on when the app last closed.
+    censor::init(Arc::clone(&shared_state));
+
 
     let (rgba, w, h) = load_rgba_icon();
     let icon_data = egui::IconData {
@@ -130,6 +136,7 @@ fn main() -> eframe::Result<()> {
         Box::new(move |cc| Ok(Box::new(EgzApp::new(cc, state_for_ui)))),
     );
 
+    censor::shutdown();
     cleanup_magnification();
     result
 }

@@ -143,6 +143,8 @@ enum Tab {
     Teleprompter,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Timer,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Censor,
 }
 
 pub struct EgzApp {
@@ -157,6 +159,8 @@ pub struct EgzApp {
     tp_ui: crate::ui_teleprompter::TeleprompterUi,
     #[cfg(target_os = "macos")]
     timer_ui: crate::ui_timer::TimerUi,
+    #[cfg(target_os = "macos")]
+    censor_ui: crate::ui_censor::CensorUi,
 }
 
 impl EgzApp {
@@ -197,6 +201,8 @@ impl EgzApp {
             tp_ui: Default::default(),
             #[cfg(target_os = "macos")]
             timer_ui: Default::default(),
+            #[cfg(target_os = "macos")]
+            censor_ui: Default::default(),
         }
     }
 }
@@ -278,6 +284,7 @@ impl eframe::App for EgzApp {
                 hide_settings_window(&self.state, ctx);
             } else {
                 store_tray_hwnd_and_remove();
+                crate::censor::shutdown();
                 cleanup_magnification();
             }
         }
@@ -323,11 +330,12 @@ impl eframe::App for EgzApp {
             ui.add_space(8.0);
             #[cfg(target_os = "macos")]
             {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(&mut self.tab, Tab::Zoom, "Zoom y Spotlight");
                     ui.selectable_value(&mut self.tab, Tab::Keycast, "Teclas en pantalla");
                     ui.selectable_value(&mut self.tab, Tab::Teleprompter, "Teleprompter");
                     ui.selectable_value(&mut self.tab, Tab::Timer, "Cronómetro");
+                    ui.selectable_value(&mut self.tab, Tab::Censor, "Censura");
                 });
                 ui.add_space(2.0);
             }
@@ -384,6 +392,21 @@ impl eframe::App for EgzApp {
                                 ui,
                                 &mut st.config,
                                 &mut self.timer_ui,
+                            );
+                        });
+                }
+
+                #[cfg(target_os = "macos")]
+                if self.tab == Tab::Censor {
+                    egui::ScrollArea::vertical()
+                        .id_salt("censor_scroll")
+                        .max_height((ui.available_height() - 48.0).max(120.0))
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            config_changed |= crate::ui_censor::censor_panel(
+                                ui,
+                                &mut st.config,
+                                &mut self.censor_ui,
                             );
                         });
                 }
